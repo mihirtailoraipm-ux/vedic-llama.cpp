@@ -136,6 +136,19 @@ float vedic_sim_nikhilam3_bf16_bits(uint16_t a_bf16, uint16_t b_bf16) {
     const int32_t term_c = (anc_a2 * anc_b2) << 7; // constant 9-entry ROM in silicon!
     const int32_t p_q9   = term_a + term_b - term_c; // exact Q2.9 integer in [512..2040]
 
+    // Fast IEEE-754 FP32 bit-pack (matches RTL & ldexpf BIT-FOR-BIT with zero libc calls!)
+    const uint32_t msb10 = ((uint32_t)p_q9 >> 10) & 1u;
+    const int32_t  exp_biased = (int32_t)ea + (int32_t)eb - (msb10 ? 126 : 127);
+    if ((uint32_t)(exp_biased - 1) < 254u) {
+        const uint32_t frac = msb10
+            ? (((uint32_t)p_q9 & 0x3FFu) << 13)
+            : (((uint32_t)p_q9 & 0x1FFu) << 14);
+        const uint32_t u = ((sa ^ sb) << 31) | ((uint32_t)exp_biased << 23) | frac;
+        float out;
+        memcpy(&out, &u, sizeof(float));
+        return out;
+    }
+
     const int exp_sum = (int)ea + (int)eb - 254;
     const float mag = ldexpf((float)p_q9, exp_sum - 9);
     return (sa ^ sb) ? -mag : mag;
@@ -230,6 +243,62 @@ float vedic_sim_dot_f32(const float * a, const float * b, int64_t n, enum vedic_
     if (mode == VEDIC_MAC_EXACT) {
         double acc = 0.0;
         for (int64_t i = 0; i < n; ++i) acc += (double)a[i] * (double)b[i];
+        return (float)acc;
+    }
+    if (mode == VEDIC_MAC_NIKHILAM3_BF16) {
+        static const int32_t k_anc_rom[9] = { 512, 768, 1024, 768, 1152, 1536, 1024, 1536, 2048 };
+        double acc = 0.0;
+        for (int64_t i = 0; i < n; ++i) {
+            const uint16_t ab = vedic_f32_to_bf16_rne(a[i]);
+            const uint16_t bb = vedic_f32_to_bf16_rne(b[i]);
+            const uint32_t ea = (ab >> 7) & 0xFFu;
+            const uint32_t eb = (bb >> 7) & 0xFFu;
+            if (ea == 0u || eb == 0u || ea == 0xFFu || eb == 0xFFu) continue;
+            const uint32_t fa = ab & 0x7Fu;
+            const uint32_t fb = bb & 0x7Fu;
+            const int32_t ma = 128 + (int32_t)fa;
+            const int32_t mb = 128 + (int32_t)fb;
+            const uint32_t t2a = fa >> 5;
+            const uint32_t t2b = fb >> 5;
+            const int32_t term_a = (t2a == 0u) ? (mb << 2) : ((t2a == 3u) ? (mb << 3) : ((mb << 2) + (mb << 1)));
+            const int32_t term_b = (t2b == 0u) ? (ma << 2) : ((t2b == 3u) ? (ma << 3) : ((ma << 2) + (ma << 1)));
+            const uint32_t ca = (t2a == 0u) ? 0u : ((t2a == 3u) ? 2u : 1u);
+            const uint32_t cb = (t2b == 0u) ? 0u : ((t2b == 3u) ? 2u : 1u);
+            const int32_t p_q9 = term_a + term_b - k_anc_rom[ca * 3u + cb];
+            const uint32_t msb10 = ((uint32_t)p_q9 >> 10) & 1u;
+            const int32_t exp_biased = (int32_t)ea + (int32_t)eb - (msb10 ? 126 : 127);
+            const uint32_t sign = ((uint32_t)(ab ^ bb) >> 15) & 1u;
+            float prod;
+            if ((uint32_t)(exp_biased - 1) < 254u) {
+                const uint32_t frac = msb10
+                    ? (((uint32_t)p_q9 & 0x3FFu) << 13)
+                    : (((uint32_t)p_q9 & 0x1FFu) << 14);
+                const uint32_t u = (sign << 31) | ((uint32_t)exp_biased << 23) | frac;
+                memcpy(&prod, &u, sizeof(float));
+            } else {
+                const float mag = ldexpf((float)p_q9, (int)ea + (int)eb - 263);
+                prod = sign ? -mag : mag;
+            }
+            acc += (double)prod;
+        }
+        return (float)acc;
+    }
+    if (mode == VEDIC_MAC_LMUL_BF16) {
+        double acc = 0.0;
+        for (int64_t i = 0; i < n; ++i) {
+            const uint16_t ab = vedic_f32_to_bf16_rne(a[i]);
+            const uint16_t bb = vedic_f32_to_bf16_rne(b[i]);
+            const uint32_t ea = (ab >> 7) & 0xFFu;
+            const uint32_t eb = (bb >> 7) & 0xFFu;
+            if (ea == 0u || eb == 0u || ea == 0xFFu || eb == 0xFFu) continue;
+            int32_t res_mag = (int32_t)(ab & 0x7FFFu) + (int32_t)(bb & 0x7FFFu) - 0x3F78;
+            if (res_mag <= 0x007F) continue;
+            if (res_mag >= 0x7F80) res_mag = 0x7F7F;
+            const uint32_t u = (((uint32_t)(ab ^ bb) & 0x8000u) | (uint32_t)res_mag) << 16;
+            float prod;
+            memcpy(&prod, &u, sizeof(float));
+            acc += (double)prod;
+        }
         return (float)acc;
     }
     double acc = 0.0;

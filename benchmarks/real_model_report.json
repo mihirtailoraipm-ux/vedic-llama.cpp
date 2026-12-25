@@ -1,0 +1,307 @@
+{
+  "fp16_model": "Llama-3.2-3B-Instruct-f16.gguf",
+  "fp16_gib": 5.992,
+  "threads": 8,
+  "chunks_main": 32,
+  "chunks_kv": 8,
+  "ctx_kv": 2048,
+  "chunks_sim": 8,
+  "quant_models": {
+    "FP16 (exact)": {
+      "file": "Llama-3.2-3B-Instruct-f16.gguf",
+      "size_gib": 5.992,
+      "compression_vs_fp16": 1.0,
+      "ppl": 10.3267,
+      "ppl_err": 0.31099,
+      "ppl_time_s": 59.7,
+      "pp_test": "pp128",
+      "pp_tps": 172.59,
+      "pp_std": 6.5,
+      "tg_test": "tg64",
+      "tg_tps": 33.37,
+      "tg_std": 0.19
+    },
+    "Stock Q4_K_M": {
+      "file": "model-q4_k_m.gguf",
+      "size_gib": 1.881,
+      "compression_vs_fp16": 3.19,
+      "ppl": 10.6565,
+      "ppl_err": 0.32047,
+      "ppl_time_s": 82.0,
+      "pp_test": "pp128",
+      "pp_tps": 236.97,
+      "pp_std": 0.4,
+      "tg_test": "tg64",
+      "tg_tps": 85.39,
+      "tg_std": 0.79
+    },
+    "Stock Q4_0": {
+      "file": "model-q4_0.gguf",
+      "size_gib": 1.786,
+      "compression_vs_fp16": 3.35,
+      "ppl": 10.9532,
+      "ppl_err": 0.33251,
+      "ppl_time_s": 61.1,
+      "pp_test": "pp128",
+      "pp_tps": 326.42,
+      "pp_std": 3.31,
+      "tg_test": "tg64",
+      "tg_tps": 94.43,
+      "tg_std": 6.0
+    },
+    "Vedic-Rotated Q4_0": {
+      "file": "model-vedic-rot-q4_0.gguf",
+      "size_gib": 1.786,
+      "compression_vs_fp16": 3.35,
+      "ppl": 11.6717,
+      "ppl_err": 0.3634,
+      "ppl_time_s": 60.8,
+      "pp_test": "pp128",
+      "pp_tps": 321.96,
+      "pp_std": 2.37,
+      "tg_test": "tg64",
+      "tg_tps": 88.99,
+      "tg_std": 4.18
+    },
+    "Stock Q2_K": {
+      "file": "model-q2_k.gguf",
+      "size_gib": 1.27,
+      "compression_vs_fp16": 4.72,
+      "ppl": 16.3502,
+      "ppl_err": 0.51709,
+      "ppl_time_s": 61.5,
+      "pp_test": "pp128",
+      "pp_tps": 189.63,
+      "pp_std": 3.77,
+      "tg_test": "tg64",
+      "tg_tps": 68.42,
+      "tg_std": 0.41
+    },
+    "Vedic laptop-8gb": {
+      "file": "model-vedic-laptop-8gb.gguf",
+      "size_gib": 1.037,
+      "compression_vs_fp16": 5.78,
+      "ppl": 68.1851,
+      "ppl_err": 2.20188,
+      "ppl_time_s": 59.5,
+      "pp_test": "pp128",
+      "pp_tps": 172.86,
+      "pp_std": 1.86,
+      "tg_test": "tg64",
+      "tg_tps": 78.68,
+      "tg_std": 0.26
+    },
+    "Vedic laptop-16gb": {
+      "file": "model-vedic-laptop-16gb.gguf",
+      "size_gib": 1.156,
+      "compression_vs_fp16": 5.18,
+      "ppl": 39.9046,
+      "ppl_err": 1.28233,
+      "ppl_time_s": 65.5,
+      "pp_test": "pp128",
+      "pp_tps": 173.87,
+      "pp_std": 1.67,
+      "tg_test": "tg64",
+      "tg_tps": 75.91,
+      "tg_std": 0.61
+    },
+    "Vedic laptop-16gb + Sparse 40%": {
+      "file": "model-vedic-laptop-16gb-sparse40.gguf",
+      "size_gib": 1.073,
+      "compression_vs_fp16": 5.58,
+      "ppl": 59.4212,
+      "ppl_err": 1.96627,
+      "ppl_time_s": 128.2,
+      "pp_test": "pp128",
+      "pp_tps": 119.54,
+      "pp_std": 2.34,
+      "tg_test": "tg64",
+      "tg_tps": 59.07,
+      "tg_std": 0.42
+    },
+    "Stock Q2_K + imatrix": {
+      "file": "model-q2_k-imatrix.gguf",
+      "size_gib": 1.27,
+      "compression_vs_fp16": 4.72,
+      "ppl": 14.7306,
+      "ppl_err": 0.463
+    },
+    "Vedic laptop-16gb + imatrix": {
+      "file": "model-vedic-laptop-16gb-imatrix.gguf",
+      "size_gib": 1.156,
+      "compression_vs_fp16": 5.18,
+      "ppl": 37.7412,
+      "ppl_err": 1.22606
+    }
+  },
+  "kv_cache": {
+    "Stock FP16 + KV f16 (baseline)": {
+      "ctk": "f16",
+      "ctv": "f16",
+      "ctx": 2048,
+      "chunks": 8,
+      "fa": "on",
+      "ppl": 8.3524,
+      "ppl_err": 0.23862,
+      "time_s": 62.1
+    },
+    "Vedic-Rot FP16 + KV f16 (Identity)": {
+      "ctk": "f16",
+      "ctv": "f16",
+      "ctx": 2048,
+      "chunks": 8,
+      "fa": "on",
+      "ppl": 8.3529,
+      "ppl_err": 0.23864,
+      "time_s": 67.9
+    },
+    "Stock FP16 + KV q8_0": {
+      "ctk": "q8_0",
+      "ctv": "q8_0",
+      "ctx": 2048,
+      "chunks": 8,
+      "fa": "on",
+      "ppl": 8.3511,
+      "ppl_err": 0.23859,
+      "time_s": 63.1
+    },
+    "Stock FP16 + KV q4_0": {
+      "ctk": "q4_0",
+      "ctv": "q4_0",
+      "ctx": 2048,
+      "chunks": 8,
+      "fa": "on",
+      "ppl": 8.4533,
+      "ppl_err": 0.24154,
+      "time_s": 58.7
+    },
+    "Vedic-Rot FP16 + KV kv_nq4_h (4.25b)": {
+      "ctk": "kv_nq4_h",
+      "ctv": "kv_nq4_h",
+      "ctx": 2048,
+      "chunks": 8,
+      "fa": "on",
+      "ppl": 8.5097,
+      "ppl_err": 0.24299,
+      "time_s": 72.2
+    },
+    "Vedic-Rot FP16 + KV kv_nq2_h (2.25b)": {
+      "ctk": "kv_nq2_h",
+      "ctv": "kv_nq2_h",
+      "ctx": 2048,
+      "chunks": 8,
+      "fa": "on",
+      "ppl": 15.2614,
+      "ppl_err": 0.44877,
+      "time_s": 66.4
+    }
+  },
+  "silicon_sim": {
+    "Exact FP16 (baseline)": {
+      "flags": "",
+      "ctx": 256,
+      "chunks": 8,
+      "ppl": 12.0846,
+      "ppl_err": 1.09407,
+      "time_s": 8.7
+    },
+    "Silicon RoPE: Triple": {
+      "flags": "--vedic-rope triple",
+      "ctx": 256,
+      "chunks": 8,
+      "ppl": 12.0847,
+      "ppl_err": 1.09408,
+      "time_s": 8.2
+    },
+    "Silicon RoPE: Bhaskara I": {
+      "flags": "--vedic-rope bhaskara",
+      "ctx": 256,
+      "chunks": 8,
+      "ppl": 12.0845,
+      "ppl_err": 1.09418,
+      "time_s": 8.2
+    },
+    "Silicon SFU: Pade-(3,3)": {
+      "flags": "--vedic-sfu pade",
+      "ctx": 256,
+      "chunks": 8,
+      "ppl": 12.0845,
+      "ppl_err": 1.09405,
+      "time_s": 8.6
+    },
+    "ABFT Correct + 25% Live SDC": {
+      "flags": "--abft correct --abft-inject-sdc 0.25",
+      "ctx": 256,
+      "chunks": 8,
+      "ppl": 12.0846,
+      "ppl_err": 1.09407,
+      "time_s": 10.4
+    },
+    "Silicon MAC: Nikhilam-3 BF16": {
+      "flags": "--vedic-mac nikhilam3_bf16",
+      "ctx": 256,
+      "chunks": 8,
+      "ppl": 12.0823,
+      "ppl_err": 1.09304,
+      "time_s": 25.9
+    },
+    "Silicon MAC: L-Mul BF16": {
+      "flags": "--vedic-mac lmul_bf16",
+      "ctx": 256,
+      "chunks": 8,
+      "ppl": 12.0461,
+      "ppl_err": 1.08965,
+      "time_s": 17.7
+    },
+    "Silicon MAC: Nikhilam-3 FP8": {
+      "flags": "--vedic-mac nikhilam3_fp8",
+      "ctx": 256,
+      "chunks": 8,
+      "ppl": 12.1853,
+      "ppl_err": 1.10547,
+      "time_s": 129.8
+    },
+    "Silicon MAC: L-Mul FP8": {
+      "flags": "--vedic-mac lmul_fp8",
+      "ctx": 256,
+      "chunks": 8,
+      "ppl": 11.9491,
+      "ppl_err": 1.07733,
+      "time_s": 95.7
+    }
+  },
+  "metal_identity": {
+    "Metal Stock FP16": {
+      "ngl": 99,
+      "ctx": 512,
+      "chunks": 32,
+      "ppl": 10.3267,
+      "ppl_err": 0.31099,
+      "time_s": 19.3
+    },
+    "Metal Vedic-Rot FP16": {
+      "ngl": 99,
+      "ctx": 512,
+      "chunks": 32,
+      "ppl": 10.3278,
+      "ppl_err": 0.31104,
+      "time_s": 19.8
+    }
+  },
+  "kv_ram_mib": {
+    "2048": {
+      "f16": 224.0,
+      "q8_0": 119.0,
+      "q4_0": 63.0,
+      "kv_nq4_h": 59.5,
+      "kv_nq2_h": 31.5
+    },
+    "16384": {
+      "f16": 1792.0,
+      "q8_0": 952.0,
+      "q4_0": 504.0,
+      "kv_nq4_h": 476.0,
+      "kv_nq2_h": 252.0
+    }
+  }
+}

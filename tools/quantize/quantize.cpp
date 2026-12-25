@@ -1000,7 +1000,7 @@ int llama_quantize(int argc, char ** argv) {
         }
         arg_idx++;
 
-        // If --target-bpw or --target-size are set, select a quantization type and ignore any user specified type
+        // If --target-bpw, --target-size, or --vedic-preset are set, auto-supply ftype when omitted
         if (params.target_bpw != -1.0f || params.target_size != -1) {
             auto * ftype = params.target_bpw != -1.0f ? const_cast<char *>(get_ftype(params.target_bpw)) : const_cast<char *>("F16");
             bool added_type = false;
@@ -1015,6 +1015,11 @@ int llama_quantize(int argc, char ** argv) {
             if (added_type) {
                 argc++;
             }
+        } else if (params.vedic_preset != LLAMA_VEDIC_PRESET_NONE && argc <= arg_idx) {
+            tmp_argv.push_back("Q4_K_M");
+            tmp_argv.push_back(nullptr);
+            argv = const_cast<char **>(tmp_argv.data());
+            argc++;
         } else if (argc <= arg_idx) {
             fprintf(stderr, "%s: missing ftype\n", __func__);
             return 1;

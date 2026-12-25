@@ -17,6 +17,7 @@
 #include <math.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <stdlib.h>
 #include <string.h>
 
 #if defined(__ARM_NEON) && defined(__aarch64__)
@@ -661,51 +662,87 @@ int64_t vedic_sparse_axpy_vq2_s(
 
     memset(y + strip_start * QK_VQ2_S, 0, (size_t)(strip_end - strip_start) * QK_VQ2_S * sizeof(float));
 
+    // Pre-filter active columns ONCE (eliminates branch misprediction in strip loops & zero DRAM on skipped cols!)
+    int32_t stack_idx[4096];
+    float   stack_val[4096];
+    int32_t * active_idx = stack_idx;
+    float   * active_val = stack_val;
+    int heap_alloc = 0;
+    if (n_in > 4096) {
+        active_idx = (int32_t *)malloc((size_t)n_in * sizeof(int32_t));
+        active_val = (float   *)malloc((size_t)n_in * sizeof(float));
+        heap_alloc = 1;
+    }
+
+    int64_t n_active = 0;
+    if (tau > 0.0f) {
+        for (int64_t j = 0; j < n_in; ++j) {
+            const float hj = h[j];
+            if (fabsf(hj) >= tau) {
+                active_idx[n_active] = (int32_t)j;
+                active_val[n_active] = hj;
+                ++n_active;
+            }
+        }
+    } else {
+        for (int64_t j = 0; j < n_in; ++j) {
+            const float hj = h[j];
+            if (hj != 0.0f) {
+                active_idx[n_active] = (int32_t)j;
+                active_val[n_active] = hj;
+                ++n_active;
+            }
+        }
+    }
+
 #if defined(__ARM_NEON) && defined(__aarch64__)
     const uint8x16_t m3 = vdupq_n_u8(0x03);
     const int8x16_t  v3 = vdupq_n_s8(3);
-#endif
 
-    int64_t n_active = 0;
-    for (int64_t j = 0; j < n_in; ++j) {
-        const float hj = h[j];
-        if (tau > 0.0f) {
-            if (fabsf(hj) < tau) {
-                continue; // ZERO DRAM READS for column j!
-            }
-        } else if (hj == 0.0f) {
-            continue;
+    // Pin all 64 outputs of strip s in 16 NEON float32x4_t registers across ALL active columns!
+    for (int64_t s = strip_start; s < strip_end; ++s) {
+        float32x4_t a0  = vdupq_n_f32(0.0f), a1  = vdupq_n_f32(0.0f), a2  = vdupq_n_f32(0.0f), a3  = vdupq_n_f32(0.0f);
+        float32x4_t a4  = vdupq_n_f32(0.0f), a5  = vdupq_n_f32(0.0f), a6  = vdupq_n_f32(0.0f), a7  = vdupq_n_f32(0.0f);
+        float32x4_t a8  = vdupq_n_f32(0.0f), a9  = vdupq_n_f32(0.0f), a10 = vdupq_n_f32(0.0f), a11 = vdupq_n_f32(0.0f);
+        float32x4_t a12 = vdupq_n_f32(0.0f), a13 = vdupq_n_f32(0.0f), a14 = vdupq_n_f32(0.0f), a15 = vdupq_n_f32(0.0f);
+
+        for (int64_t k = 0; k < n_active; ++k) {
+            const block_vq2_s_col * blk = &W_col[(int64_t)active_idx[k] * n_strips + s];
+            const float32x4_t vs = vdupq_n_f32(active_val[k] * GGML_FP16_TO_FP32(blk->d));
+            const uint8x16_t  q  = vld1q_u8(blk->qs);
+
+            #define VEDIC_AXPY16_REG(U8_CODE, R0, R1, R2, R3)                                              \
+                do {                                                                                       \
+                    const int8x16_t _w  = vsubq_s8(vreinterpretq_s8_u8(vshlq_n_u8((U8_CODE), 1)), v3);     \
+                    const int16x8_t _lo = vmovl_s8(vget_low_s8(_w));                                       \
+                    const int16x8_t _hi = vmovl_high_s8(_w);                                               \
+                    (R0) = vfmaq_f32((R0), vs, vcvtq_f32_s32(vmovl_s16(vget_low_s16(_lo))));               \
+                    (R1) = vfmaq_f32((R1), vs, vcvtq_f32_s32(vmovl_high_s16(_lo)));                        \
+                    (R2) = vfmaq_f32((R2), vs, vcvtq_f32_s32(vmovl_s16(vget_low_s16(_hi))));               \
+                    (R3) = vfmaq_f32((R3), vs, vcvtq_f32_s32(vmovl_high_s16(_hi)));                        \
+                } while (0)
+
+            VEDIC_AXPY16_REG(vandq_u8(q, m3),                a0,  a1,  a2,  a3);
+            VEDIC_AXPY16_REG(vandq_u8(vshrq_n_u8(q, 2), m3), a4,  a5,  a6,  a7);
+            VEDIC_AXPY16_REG(vandq_u8(vshrq_n_u8(q, 4), m3), a8,  a9,  a10, a11);
+            VEDIC_AXPY16_REG(vshrq_n_u8(q, 6),               a12, a13, a14, a15);
+            #undef VEDIC_AXPY16_REG
         }
-        ++n_active;
 
-        const block_vq2_s_col * col = W_col + j * n_strips;
+        float * ys = y + s * QK_VQ2_S;
+        vst1q_f32(ys +  0, a0);  vst1q_f32(ys +  4, a1);  vst1q_f32(ys +  8, a2);  vst1q_f32(ys + 12, a3);
+        vst1q_f32(ys + 16, a4);  vst1q_f32(ys + 20, a5);  vst1q_f32(ys + 24, a6);  vst1q_f32(ys + 28, a7);
+        vst1q_f32(ys + 32, a8);  vst1q_f32(ys + 36, a9);  vst1q_f32(ys + 40, a10); vst1q_f32(ys + 44, a11);
+        vst1q_f32(ys + 48, a12); vst1q_f32(ys + 52, a13); vst1q_f32(ys + 56, a14); vst1q_f32(ys + 60, a15);
+    }
+#else
+    for (int64_t k = 0; k < n_active; ++k) {
+        const block_vq2_s_col * col = W_col + (int64_t)active_idx[k] * n_strips;
+        const float hj = active_val[k];
         for (int64_t s = strip_start; s < strip_end; ++s) {
             const block_vq2_s_col * blk = &col[s];
             const float scale = hj * GGML_FP16_TO_FP32(blk->d);
             float * ys = y + s * QK_VQ2_S;
-
-#if defined(__ARM_NEON) && defined(__aarch64__)
-            // ONE 128-bit load brings in ALL 64 2-bit weights of this strip!
-            const uint8x16_t q  = vld1q_u8(blk->qs);
-            const float32x4_t vs = vdupq_n_f32(scale);
-
-            #define VEDIC_AXPY16(U8_CODE, OUT_PTR)                                                         \
-                do {                                                                                       \
-                    const int8x16_t  _w  = vsubq_s8(vreinterpretq_s8_u8(vshlq_n_u8((U8_CODE), 1)), v3);    \
-                    const int16x8_t  _lo = vmovl_s8(vget_low_s8(_w));                                      \
-                    const int16x8_t  _hi = vmovl_high_s8(_w);                                              \
-                    vst1q_f32((OUT_PTR) +  0, vfmaq_f32(vld1q_f32((OUT_PTR) +  0), vs, vcvtq_f32_s32(vmovl_s16(vget_low_s16(_lo))))); \
-                    vst1q_f32((OUT_PTR) +  4, vfmaq_f32(vld1q_f32((OUT_PTR) +  4), vs, vcvtq_f32_s32(vmovl_high_s16(_lo))));          \
-                    vst1q_f32((OUT_PTR) +  8, vfmaq_f32(vld1q_f32((OUT_PTR) +  8), vs, vcvtq_f32_s32(vmovl_s16(vget_low_s16(_hi))))); \
-                    vst1q_f32((OUT_PTR) + 12, vfmaq_f32(vld1q_f32((OUT_PTR) + 12), vs, vcvtq_f32_s32(vmovl_high_s16(_hi))));          \
-                } while (0)
-
-            VEDIC_AXPY16(vandq_u8(q, m3),                   ys +  0);
-            VEDIC_AXPY16(vandq_u8(vshrq_n_u8(q, 2), m3),    ys + 16);
-            VEDIC_AXPY16(vandq_u8(vshrq_n_u8(q, 4), m3),    ys + 32);
-            VEDIC_AXPY16(vshrq_n_u8(q, 6),                  ys + 48);
-            #undef VEDIC_AXPY16
-#else
             for (int lane = 0; lane < 16; ++lane) {
                 const uint8_t b = blk->qs[lane];
                 ys[ 0 + lane] += scale * (float)(2 * (int)((b >> 0) & 3u) - 3);
@@ -713,8 +750,12 @@ int64_t vedic_sparse_axpy_vq2_s(
                 ys[32 + lane] += scale * (float)(2 * (int)((b >> 4) & 3u) - 3);
                 ys[48 + lane] += scale * (float)(2 * (int)((b >> 6) & 3u) - 3);
             }
-#endif
         }
+    }
+#endif
+    if (heap_alloc) {
+        free(active_idx);
+        free(active_val);
     }
     return n_active;
 }

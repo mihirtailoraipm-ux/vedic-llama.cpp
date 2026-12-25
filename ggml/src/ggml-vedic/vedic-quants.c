@@ -299,34 +299,43 @@ void quantize_row_vedic_lut(const float * GGML_RESTRICT x, void * GGML_RESTRICT 
 // Weighted Coordinate-Descent Odd-Vinculum Sub-Block Solver (2-bit & 3-bit)
 // ---------------------------------------------------------------------------
 
-static float vedic_solve_vinculum_scale(
+static double vedic_eval_vinculum_err(
         const float * x,
         const float * w_imp,
         int           len,
-        int           n_bits) {
+        int           n_bits,
+        float         alpha) {
     const int n_levels = 1 << n_bits;
     const int half     = n_levels >> 1;
     const int max_code = n_levels - 1;
-
-    double sum_wx2 = 0.0;
-    double sum_w   = 0.0;
+    const float inv_2a = (alpha > 1e-12f) ? (1.0f / (2.0f * alpha)) : 0.0f;
+    double err = 0.0;
     for (int i = 0; i < len; ++i) {
+        int c = (alpha > 1e-12f) ? (int)floorf(x[i] * inv_2a + (float)half) : ((x[i] >= 0.0f) ? half : (half - 1));
+        if (c < 0) c = 0;
+        else if (c > max_code) c = max_code;
+        const double q  = (double)(2 * c - max_code) * (double)alpha;
+        const double d  = (double)x[i] - q;
         const double wi = w_imp ? (double)w_imp[i] : 1.0;
-        const double xi = (double)x[i];
-        sum_wx2 += wi * xi * xi;
-        sum_w   += wi;
+        err += wi * d * d;
     }
-    if (sum_w <= 0.0 || sum_wx2 <= 0.0) {
-        return 0.0f;
-    }
+    return err;
+}
 
-    const float rms = (float)sqrt(sum_wx2 / sum_w);
-    float alpha = (n_bits == 2) ? (0.50f * rms) : (0.25f * rms);
+static float vedic_refine_vinculum_scale(
+        const float * x,
+        const float * w_imp,
+        int           len,
+        int           n_bits,
+        float         alpha_init) {
+    const int n_levels = 1 << n_bits;
+    const int half     = n_levels >> 1;
+    const int max_code = n_levels - 1;
+    float alpha = alpha_init;
     if (alpha <= 1e-12f) {
         return 0.0f;
     }
-
-    for (int iter = 0; iter < 4; ++iter) {
+    for (int iter = 0; iter < 5; ++iter) {
         const float inv_2a = 1.0f / (2.0f * alpha);
         double num = 0.0;
         double den = 0.0;
@@ -340,12 +349,69 @@ static float vedic_solve_vinculum_scale(
             den += wi * q * q;
         }
         if (den > 0.0 && num > 0.0) {
-            alpha = (float)(num / den);
+            const float next = (float)(num / den);
+            if (fabsf(next - alpha) <= 1e-6f * alpha) {
+                alpha = next;
+                break;
+            }
+            alpha = next;
         } else {
             break;
         }
     }
     return alpha;
+}
+
+static float vedic_solve_vinculum_scale(
+        const float * x,
+        const float * w_imp,
+        int           len,
+        int           n_bits) {
+    const int max_code = (1 << n_bits) - 1;
+
+    double sum_wx2 = 0.0;
+    double sum_w   = 0.0;
+    float  amax    = 0.0f;
+    for (int i = 0; i < len; ++i) {
+        const double wi = w_imp ? (double)w_imp[i] : 1.0;
+        const double xi = (double)x[i];
+        const float  ax = fabsf(x[i]);
+        if (ax > amax) amax = ax;
+        sum_wx2 += wi * xi * xi;
+        sum_w   += wi;
+    }
+    if (sum_w <= 0.0 || sum_wx2 <= 0.0 || amax <= 1e-12f) {
+        return 0.0f;
+    }
+
+    const float rms = (float)sqrt(sum_wx2 / sum_w);
+    // Multi-start L2-optimal search: handles both normal Gaussian sub-blocks AND LLM super-weights!
+    const float seeds[3] = {
+        (n_bits == 2) ? (0.50f * rms) : (0.25f * rms),
+        amax / (float)max_code,
+        0.78f * amax / (float)max_code,
+    };
+
+    float  best_alpha = 0.0f;
+    double best_err   = 1e300;
+    const int n_seeds = (amax > 3.2f * rms) ? 3 : 1; // fast path on Gaussian blocks, full search on outlier blocks
+    for (int s = 0; s < n_seeds; ++s) {
+        const float cand = vedic_refine_vinculum_scale(x, w_imp, len, n_bits, seeds[s]);
+        const double err = vedic_eval_vinculum_err(x, w_imp, len, n_bits, cand);
+        if (err < best_err) {
+            best_err   = err;
+            best_alpha = cand;
+        }
+        // Also evaluate unrefined amax/max_code directly so extreme super-weights are never clipped
+        if (s == 1) {
+            const double raw_err = vedic_eval_vinculum_err(x, w_imp, len, n_bits, seeds[1]);
+            if (raw_err < best_err) {
+                best_err   = raw_err;
+                best_alpha = seeds[1];
+            }
+        }
+    }
+    return best_alpha;
 }
 
 static inline int vedic_project_odd_code(float val, float alpha, int n_bits) {

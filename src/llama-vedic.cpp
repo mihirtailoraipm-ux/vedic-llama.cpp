@@ -51,7 +51,17 @@ enum ggml_type llama_vedic_preset_target_type(
     const bool div256 = (ne0 % QK_VEDIC) == 0;
     const bool div64c = (ne1 % QK_VQ2_S) == 0;
 
+    int il_pre = -1;
+    std::string suf_pre;
+    const bool is_blk_pre = parse_blk_tensor(name, il_pre, suf_pre);
+    // Super-weight protection (Vyashti-Samashtih): on deep models (>= 12 layers),
+    // blk.0..2.ffn_down host extreme LLM super-weights (Yu et al., 2024) -> protect at Q4_K!
+    const bool is_superweight_down = is_blk_pre && suf_pre == "ffn_down.weight" && (n_layer >= 12) && (il_pre < 3);
+
     if (sparse_enabled && llama_vedic_is_ffn_down_weight(name) && div64c) {
+        if (is_superweight_down) {
+            return div256 ? GGML_TYPE_Q4_K : GGML_TYPE_Q4_0;
+        }
         return GGML_TYPE_VQ2_S;
     }
     if (preset == LLAMA_VEDIC_PRESET_NONE) {
@@ -92,8 +102,19 @@ enum ggml_type llama_vedic_preset_target_type(
 
     switch (preset) {
         case LLAMA_VEDIC_PRESET_LAPTOP_8GB:
-        case LLAMA_VEDIC_PRESET_LAPTOP_16GB:
+            if (is_superweight_down) {
+                return div256 ? GGML_TYPE_Q4_K : GGML_TYPE_Q4_0;
+            }
             if (is_edge_layer || suf == "attn_v.weight" || suf == "attn_output.weight") {
+                return pick_vq(GGML_TYPE_VQ3_H);
+            }
+            return pick_vq(GGML_TYPE_VQ2_H);
+
+        case LLAMA_VEDIC_PRESET_LAPTOP_16GB:
+            if (is_superweight_down) {
+                return div256 ? GGML_TYPE_Q4_K : GGML_TYPE_Q4_0;
+            }
+            if (is_edge_layer || suf == "attn_v.weight" || suf == "attn_output.weight" || suf == "ffn_down.weight") {
                 return pick_vq(GGML_TYPE_VQ3_H);
             }
             return pick_vq(GGML_TYPE_VQ2_H);

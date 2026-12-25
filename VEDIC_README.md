@@ -63,9 +63,9 @@ cmake --build build -j --target \
 # 1. Offline-rotate an FP16 GGUF model (fuses RMSNorm gamma + orthogonal FWHT into weights)
 ./build/bin/llama-quantize --vedic-rotate model-f16.gguf model-vedic-q4_0.gguf Q4_0
 
-# 2. Run inference with 4.25-bit or 2.25-bit Nikhilam rotated KV cache
-./build/bin/llama-cli -m model-vedic-q4_0.gguf -ctk kv_nq4_h -ctv kv_nq4_h -c 16384 -p "Explain Hadamard transforms."
-./build/bin/llama-cli -m model-vedic-q4_0.gguf -ctk kv_nq2_h -ctv kv_nq2_h -c 32768 -p "Long-context prompt..."
+# 2. Run inference with 4.25-bit or 2.25-bit Nikhilam rotated KV cache (-fa on required for quantized V cache)
+./build/bin/llama-cli -m model-vedic-q4_0.gguf -ctk kv_nq4_h -ctv kv_nq4_h -fa on -c 16384 -p "Explain Hadamard transforms."
+./build/bin/llama-cli -m model-vedic-q4_0.gguf -ctk kv_nq2_h -ctv kv_nq2_h -fa on -c 32768 -p "Long-context prompt..."
 ```
 
 ### Milestone 2: Retail Laptop Compression Presets & Vilokanam Sparse FFN
@@ -77,8 +77,8 @@ cmake --build build -j --target \
 ./build/bin/llama-quantize --vedic-preset ultra-2bit     model-f16.gguf model-2bit.gguf
 ./build/bin/llama-quantize --vedic-preset ternary-native model-f16.gguf model-ternary.gguf
 
-# 2. Calibrate Vilokanam post-SwiGLU sparsity thresholds (training-free, ~30s) & repack ffn_down to VQ2_S
-./build/bin/llama-vedic-calibrate -m model-f16.gguf -f calibration.txt -s 0.40 -o sparse_thresholds.txt
+# 2. Calibrate Vilokanam post-SwiGLU sparsity thresholds (training-free, ~6s) & repack ffn_down to VQ2_S
+./build/bin/llama-vedic-calibrate -m model-f16.gguf -f calibration.txt -p 0.40 -o sparse_thresholds.txt
 ./build/bin/llama-quantize --vedic-preset laptop-16gb --vedic-sparse 0.40 --vedic-sparse-file sparse_thresholds.txt \
     model-f16.gguf model-16gb-sparse.gguf
 ```
@@ -139,6 +139,57 @@ All numbers below are directly measured by `python3 benchmarks/vedic-bench.py --
 | SystemVerilog `vedic_nikhilam3_bf16_mul` Bit-Equivalence | **26,745 / 26,745 (100.000% bit-exact)** | Matches `libggml-base` `uint32_t` IEEE-754 output |
 | SystemVerilog `vedic_duplex_squarer` AND-Gate Savings | **-56.2% (8-bit), -53.1% (16-bit), -52.1% (24-bit)** | Exact algebraic equality vs `x * x` |
 | SystemVerilog `vedic_bijanka_checker` (`mod 15`) | **0/10,000 FP, 10,000/10,000 (100%) SDC caught** | Divider-free end-around-carry residue checker |
+
+---
+
+## Real Open-Weight Model Benchmarks (`Llama-3.2-3B-Instruct` on Official WikiText-2)
+
+Measured on **`Apple M4 Pro`** (8 CPU threads `-ngl 0 -t 8`, plus Apple Metal `-ngl 99` where noted) using official `bartowski/Llama-3.2-3B-Instruct-GGUF` (`6.00 GiB` FP16, 3.21B parameters, 28 layers) and official `wikitext-2-raw/wiki.test.raw` (with `wiki.train.raw` strictly disjoint for *Vilokanam* and `imatrix` calibration). Reproducible via [benchmarks/real-model-bench.py](benchmarks/real-model-bench.py); raw measurements in [benchmarks/real_model_report.json](benchmarks/real_model_report.json).
+
+### 1. Milestone 1 — Offline Rotation Identity Gate & Long-Context KV Cache (`ctx = 2048`, 8 chunks = 16,384 tokens, `-fa on`)
+
+| Configuration | KV RAM @ 16k ctx | KV Savings | WikiText-2 PPL (`ctx=2048`) | ΔPPL vs FP16 |
+|---|---:|---:|---:|---:|
+| Stock FP16 + KV `f16` (baseline) | `1,792.0 MiB` | `1.00×` | `8.3524 ± 0.239` | `0.0000` |
+| **`--vedic-rotate` FP16 + KV `f16` (CPU Identity Gate)** | `1,792.0 MiB` | `1.00×` | **`8.3529 ± 0.239`** | **`+0.0005` (+0.006%)** |
+| Stock FP16 + KV `q8_0` (8.50 bpw) | `952.0 MiB` | `1.88×` | `8.3511 ± 0.239` | `-0.0013` |
+| Stock FP16 + KV `q4_0` (4.50 bpw) | `504.0 MiB` | `3.56×` | `8.4533 ± 0.242` | `+0.1009` |
+| **`--vedic-rotate` FP16 + KV `kv_nq4_h` (4.25 bpw)** | **`476.0 MiB`** | **`3.76×`** | **`8.5097 ± 0.244`** | **`+0.1573`** |
+| **`--vedic-rotate` FP16 + KV `kv_nq2_h` (2.25 bpw)** | **`252.0 MiB`** | **`7.11×`** | **`15.2614 ± 0.453`** | `+6.9090` |
+
+- **Apple Metal GPU Identity Gate (`-ngl 99 -c 512 --chunks 32`, 16,384 tokens):** Stock FP16 `10.3267` (`19.3s`) vs. `--vedic-rotate` FP16 **`10.3278` (`19.8s`, `+0.0011` PPL, +2.5% GPU time)**.
+
+### 2. Milestone 2 — Retail Laptop Presets, *Vilokanam* 40% Sparsity & CPU Decode Throughput (`-c 512 --chunks 32`, `-ngl 0 -t 8`)
+
+| Model Variant | Disk Size | vs FP16 | WikiText-2 PPL (no imat / w/ imat) | CPU Prefill (`pp128`) | CPU Decode (`tg64`) |
+|---|---:|---:|---:|---:|---:|
+| Exact `FP16` (baseline) | `5.992 GiB` | `1.00×` | `10.3267` | `172.59 t/s` | `33.37 t/s` |
+| Stock `Q4_K_M` | `1.881 GiB` | `3.19×` | `10.6565` | `236.97 t/s` | `85.39 t/s` |
+| Stock `Q4_0` | `1.786 GiB` | `3.35×` | `10.9532` | `326.42 t/s` | `94.43 t/s` |
+| `--vedic-rotate` `Q4_0` | `1.786 GiB` | `3.35×` | `11.6717` | `321.96 t/s` | `88.99 t/s` |
+| Stock `Q2_K` | `1.270 GiB` | `4.72×` | `16.3502` / `14.7306` | `189.63 t/s` | `68.42 t/s` |
+| **`--vedic-preset laptop-8gb`** | **`1.037 GiB`** | **`5.78×`** | `68.1851` | `186.84 t/s` | **`78.68 t/s` (+15.0% vs `Q2_K`)** |
+| **`--vedic-preset laptop-16gb`** | **`1.156 GiB`** | **`5.18×`** | `39.9046` / `37.7412` | `179.06 t/s` | **`75.91 t/s` (+10.9% vs `Q2_K`)** |
+| **`laptop-16gb` + `llama-vedic-calibrate` + `--vedic-sparse 0.40`** | **`1.073 GiB`** | **`5.58×`** | `59.4212` | `111.48 t/s` | `59.07 t/s` |
+
+> **Honest Engineering Notes (v1.0 → v1.1 Findings on Real 3B Weights):**
+> - **Compression & Speed:** Both `laptop-8gb` (`1.037 GiB`, `5.78×` smaller than FP16) and `laptop-16gb` (`1.156 GiB`, `5.18×` smaller) are **9%–18% smaller and +11%–+15% faster in CPU decode (`75.9–78.7 t/s`) than stock `Q2_K` (`68.4 t/s`)**.
+> - **Perplexity Gap at 3B Scale:** Stock `Q2_K` uses `16`-element *asymmetric* `(scale, min)` sub-blocks (`3.39 bpw`), whereas v1.0 `VQ2_H` (`2.375 bpw`) uses `32`-element *symmetric* zero-free odd levels `{-3, -1, +1, +3}`. Adding per-sub-block Nikhilam `min` offsets (`VQ2_H_ASYM`) and protecting RMSNorm $\gamma$ variance during rotation are the top v1.1 priorities to close the sub-3-bit PPL gap while preserving `VQ2_H`'s lane-interleaved speed.
+> - **Sparse AXPY:** The register-pinned NEON `VQ2_S` AXPY delivers **1.76× speedup** on isolated `ffn_down` (`169 → 96 us`, 40% DRAM skipped), while FP32 unpack vs hardware `SDOT` leaves full-model CPU decode at `59.1 t/s`; int8 `SDOT` column-strip AXPY and native Metal sparse shaders are planned for v1.1.
+
+### 3. Milestone 3 — Custom-Silicon Emulation & Live ABFT Self-Healing (`Llama-3.2-3B-Instruct` FP16, `-c 256 --chunks 8`, 2,048 tokens)
+
+| Silicon / Reliability Mode | CLI Flags | WikiText-2 PPL | `\|ΔPPL\|` vs Exact FP16 | Key Finding |
+|---|---|---:|---:|---|
+| **Exact IEEE-754 FP16 (baseline)** | *(none)* | **`12.0846 ± 1.094`** | `0.0000` | Ground-truth IEEE-754 reference |
+| **Live ABFT Self-Healing (25% SDC attack)** | `--abft correct --abft-inject-sdc 0.25` | **`12.0846 ± 1.094`** | **`0.0000`** | **Zero drift under live bit-flip faults across all 28 layers!** |
+| **Pythagorean-Triple RoPE** | `--vedic-rope triple` | **`12.0847 ± 1.094`** | **`0.0001`** | 16-anchor unit-norm ROM + Weierstrass micro-rotation |
+| **Bhaskara I RoPE (629 CE)** | `--vedic-rope bhaskara` | **`12.0845 ± 1.094`** | **`0.0001`** | Single rational division, zero trig tables |
+| **Padé-(3,3) Continued-Fraction SFU** | `--vedic-sfu pade` | **`12.0845 ± 1.094`** | **`0.0001`** | Rational Softmax + SiLU, zero `expf` tables |
+| **Three-Anchor Nikhilam-3 BF16 (0-mul)** | `--vedic-mac nikhilam3_bf16` | **`12.0823 ± 1.093`** | **`0.0023`** | **0 hardware multipliers — 16.7× closer to exact FP16 than L-Mul!** |
+| L-Mul BF16 (Luo & Sun 2024 baseline) | `--vedic-mac lmul_bf16` | `12.0461 ± 1.090` | `0.0385` | Positive +0.41% gain bias shifts logit temperature |
+| **Three-Anchor Nikhilam-3 FP8 (0-mul)** | `--vedic-mac nikhilam3_fp8` | **`12.1853 ± 1.105`** | **`0.1007`** | **0-mul FP8 E4M3 — 1.35× closer to exact FP16 than L-Mul FP8** |
+| L-Mul FP8 (Luo & Sun 2024 baseline) | `--vedic-mac lmul_fp8` | `11.9491 ± 1.077` | `0.1355` | Higher bias in 3-bit FP8 mantissa |
 
 ---
 
