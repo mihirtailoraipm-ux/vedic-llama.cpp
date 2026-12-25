@@ -441,6 +441,33 @@ static const struct ggml_type_traits_cpu type_traits_cpu[GGML_TYPE_COUNT] = {
         .vec_dot_type             = GGML_TYPE_F32,
         .nrows                    = 1,
     },
+    [GGML_TYPE_VQ2_H] = {
+        .from_float               = quantize_row_vq2_h,
+        .vec_dot                  = ggml_vec_dot_vq2_h_vedic_lut,
+        .vec_dot_type             = GGML_TYPE_Q8_K,
+        .nrows                    = 1,
+    },
+    [GGML_TYPE_VQ3_H] = {
+        .from_float               = quantize_row_vq3_h,
+        .vec_dot                  = ggml_vec_dot_vq3_h_vedic_lut,
+        .vec_dot_type             = GGML_TYPE_Q8_K,
+        .nrows                    = 1,
+    },
+    [GGML_TYPE_VTQ1_5_H] = {
+        .from_float               = quantize_row_vtq1_5_h,
+        .vec_dot                  = ggml_vec_dot_vtq1_5_h_f32,
+        .vec_dot_type             = GGML_TYPE_F32,
+        .nrows                    = 1,
+    },
+    [GGML_TYPE_VQ2_S] = {
+        .from_float               = quantize_row_vq2_s,
+        .vec_dot                  = ggml_vec_dot_vq2_s_vedic_lut,
+        .vec_dot_type             = GGML_TYPE_VEDIC_LUT,
+        .nrows                    = 1,
+    },
+    [GGML_TYPE_VEDIC_LUT] = {
+        .from_float               = quantize_row_vedic_lut,
+    },
 #endif
     [GGML_TYPE_I32] = {
         .from_float               = (ggml_from_float_t) ggml_cpu_fp32_to_i32,
@@ -2062,6 +2089,10 @@ static void ggml_compute_forward(struct ggml_compute_params * params, struct ggm
             {
                 ggml_compute_forward_vedic_fwht(params, tensor);
             } break;
+        case GGML_OP_VEDIC_SPARSE_AXPY:
+            {
+                ggml_compute_forward_vedic_sparse_axpy(params, tensor);
+            } break;
         case GGML_OP_NORM:
             {
                 ggml_compute_forward_norm(params, tensor);
@@ -2572,6 +2603,7 @@ static int ggml_get_n_tasks(struct ggml_tensor * node, int n_threads) {
         case GGML_OP_SILU_BACK:
         case GGML_OP_SIGMOID_BACK:
         case GGML_OP_VEDIC_FWHT:
+        case GGML_OP_VEDIC_SPARSE_AXPY:
         case GGML_OP_MUL:
         case GGML_OP_DIV:
         case GGML_OP_NORM:

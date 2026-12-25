@@ -149,14 +149,18 @@ struct llama_hparams {
     float f_norm_rms_eps;
     float f_norm_group_eps;
 
-    // vedic-llama.cpp metadata (ADR-001..005)
+    // vedic-llama.cpp metadata (ADR-001..005) — kept trivially copyable!
     struct llama_vedic_hparams {
-        uint32_t format_version   = 0;
-        bool     hadamard_enabled = false;
-        uint32_t block_size       = 256;
-        uint64_t seed             = 0;
-        bool     ffn_down_rotated = false;
-        bool     tied_output      = false;
+        uint32_t format_version      = 0;
+        bool     hadamard_enabled    = false;
+        uint32_t block_size          = 256;
+        uint64_t seed                = 0;
+        bool     ffn_down_rotated    = false;
+        bool     tied_output         = false;
+        uint32_t preset              = 0;
+        bool     sparse_enabled      = false;
+        uint32_t n_sparse_thresholds = 0;
+        std::array<float, LLAMA_MAX_LAYERS> sparse_thresholds = {};
     } vedic;
     float f_norm_rms_eps_latent = 0.0f; // RMS norm of the MLA q/kv latents (Raon-1 mini)
 

@@ -1742,6 +1742,26 @@ void llama_context::set_embeddings(bool value) {
     cparams.embeddings = value;
 }
 
+void llama_context::set_vedic_skip_ffn_mask(const bool * skip_ffn_mask, int32_t n_layer) {
+    std::vector<bool> next_mask;
+    if (skip_ffn_mask != nullptr && n_layer > 0) {
+        const int32_t n = std::min<int32_t>(n_layer, (int32_t)model.hparams.n_layer());
+        next_mask.assign((size_t)n, false);
+        bool any = false;
+        for (int32_t i = 0; i < n; ++i) {
+            next_mask[(size_t)i] = skip_ffn_mask[i];
+            any = any || skip_ffn_mask[i];
+        }
+        if (!any) {
+            next_mask.clear();
+        }
+    }
+    if (cparams.vedic_skip_ffn != next_mask) {
+        cparams.vedic_skip_ffn = std::move(next_mask);
+        sched_need_reserve = true;
+    }
+}
+
 void llama_context::set_embeddings_nextn(bool value, bool masked) {
     LLAMA_LOG_DEBUG("%s: value = %d, masked = %d\n", __func__, value, masked);
 
@@ -5178,6 +5198,10 @@ void llama_set_abort_callback(llama_context * ctx, bool (*abort_callback)(void *
 
 void llama_set_embeddings(llama_context * ctx, bool embeddings) {
     ctx->set_embeddings(embeddings);
+}
+
+void llama_set_vedic_skip_ffn_mask(llama_context * ctx, const bool * skip_ffn_mask, int32_t n_layer) {
+    ctx->set_vedic_skip_ffn_mask(skip_ffn_mask, n_layer);
 }
 
 void llama_set_causal_attn(llama_context * ctx, bool causal_attn) {

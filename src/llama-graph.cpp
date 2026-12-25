@@ -2245,6 +2245,13 @@ ggml_tensor * llm_graph_context::build_ffn(
                  int   il) const {
     const llm_arch arch = model.arch;
 
+#ifdef GGML_USE_VEDIC
+    // Lopanasthapanabhyam: skip middle FFN block during draft-free self-speculative drafting
+    if (il >= 0 && il < (int)cparams.vedic_skip_ffn.size() && cparams.vedic_skip_ffn[(size_t)il]) {
+        return ggml_scale(ctx0, cur, 0.0f);
+    }
+#endif
+
     ggml_tensor * tmp = up ? build_lora_mm(up, cur) : cur;
     cb(tmp, "ffn_up", il);
 
@@ -2394,12 +2401,23 @@ ggml_tensor * llm_graph_context::build_ffn(
 
     if (down) {
 #ifdef GGML_USE_VEDIC
-        if (hparams.vedic.hadamard_enabled && hparams.vedic.ffn_down_rotated && il >= 0) {
-            const int32_t b_ff = vedic_select_block_size((int32_t)cur->ne[0]);
-            cur = ggml_vedic_fwht(ctx0, cur, b_ff, hparams.vedic.seed, il, VEDIC_SIGN_TAG_FFN_DOWN, false);
+        cb(cur, "vedic_ffn_pre_down", il);
+        if (down->type == GGML_TYPE_VQ2_S && hparams.vedic.sparse_enabled && il >= 0 && down->ne[0] == hparams.n_embd) {
+            GGML_ASSERT(!hparams.vedic.ffn_down_rotated && "ADR-003 violation: sparse VQ2_S ffn_down must not be input-rotated");
+            const float tau_l = (il < (int)hparams.vedic.n_sparse_thresholds)
+                              ? hparams.vedic.sparse_thresholds[(size_t)il]
+                              : 0.0f;
+            cur = ggml_vedic_mul_mat_sparse_col(ctx0, down, cur, tau_l);
+        } else {
+            if (hparams.vedic.hadamard_enabled && hparams.vedic.ffn_down_rotated && il >= 0) {
+                const int32_t b_ff = vedic_select_block_size((int32_t)cur->ne[0]);
+                cur = ggml_vedic_fwht(ctx0, cur, b_ff, hparams.vedic.seed, il, VEDIC_SIGN_TAG_FFN_DOWN, false);
+            }
+            cur = build_lora_mm(down, cur);
         }
-#endif
+#else
         cur = build_lora_mm(down, cur);
+#endif
     }
 
     if (down_b) {

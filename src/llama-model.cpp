@@ -2252,6 +2252,20 @@ void llama_model_base::load_hparams_hadamard(llama_model_loader & ml) {
     }
     ml.get_key(LLM_KV_VEDIC_HADAMARD_FFN_DOWN_ROTATED, hparams.vedic.ffn_down_rotated, false);
     ml.get_key(LLM_KV_VEDIC_HADAMARD_TIED_OUTPUT,      hparams.vedic.tied_output,      false);
+    ml.get_key(LLM_KV_VEDIC_PRESET,                    hparams.vedic.preset,           false);
+    ml.get_key(LLM_KV_VEDIC_SPARSE_ENABLED,            hparams.vedic.sparse_enabled,   false);
+    {
+        const int64_t kid = gguf_find_key(ml.metadata, "vedic.sparse.thresholds");
+        if (kid >= 0 && gguf_get_kv_type(ml.metadata, kid) == GGUF_TYPE_ARRAY &&
+            gguf_get_arr_type(ml.metadata, kid) == GGUF_TYPE_FLOAT32) {
+            const size_t n = std::min<size_t>(gguf_get_arr_n(ml.metadata, kid), LLAMA_MAX_LAYERS);
+            const float * arr = (const float *)gguf_get_arr_data(ml.metadata, kid);
+            hparams.vedic.n_sparse_thresholds = (uint32_t)n;
+            for (size_t i = 0; i < n; ++i) {
+                hparams.vedic.sparse_thresholds[i] = arr[i];
+            }
+        }
+    }
 
     uint32_t hadamard_version = 0;
     ml.get_key(LLM_KV_PRISM_HADAMARD_TIED_OUTPUT, hdmd.tied_output, false);

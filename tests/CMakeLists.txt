@@ -465,6 +465,7 @@ if (NOT LLAMA_USE_SYSTEM_GGML)
         target_include_directories(test-vedic-quants PRIVATE ${PROJECT_SOURCE_DIR}/ggml/src)
         llama_build_and_test(test-vedic-ggml-op.cpp LABEL "main behavior vedic" LINK ggml)
         llama_build_and_test(test-vedic-e2e-m1.cpp  LABEL "main behavior vedic" LINK llama)
+        llama_build_and_test(test-vedic-e2e-m2.cpp  LABEL "main behavior vedic" LINK llama)
     endif()
 endif()
 

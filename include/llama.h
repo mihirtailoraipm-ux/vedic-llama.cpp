@@ -461,6 +461,15 @@ extern "C" {
     };
 
     // model quantization parameters
+    // vedic-llama.cpp mixed-bit retail laptop presets (Vyashti-Samashtih)
+    enum llama_vedic_preset {
+        LLAMA_VEDIC_PRESET_NONE           = 0,
+        LLAMA_VEDIC_PRESET_LAPTOP_8GB     = 1, // ~2.45 bpw (8B-14B in 8 GB RAM)
+        LLAMA_VEDIC_PRESET_LAPTOP_16GB    = 2, // ~2.55 bpw (14B-32B in 16 GB RAM)
+        LLAMA_VEDIC_PRESET_ULTRA_2BIT     = 3, // ~2.15 bpw (max compression)
+        LLAMA_VEDIC_PRESET_TERNARY_NATIVE = 4, // ~1.75 bpw (VTQ1_5_H ternary)
+    };
+
     typedef struct llama_model_quantize_params {
         int32_t nthread;                                            // number of threads to use for quantizing, if <=0 will use std::thread::hardware_concurrency()
         enum llama_ftype ftype;                                     // quantize to this llama_ftype
@@ -490,6 +499,10 @@ extern "C" {
         bool vedic_rotate;                                          // vedic: offline Hadamard residual + V->W_O rotation
         bool vedic_rotate_ffn_down;                                 // vedic: also rotate dense ffn_down input (ADR-003)
         uint64_t vedic_seed;                                        // vedic: SplitMix64 seed (0 = default)
+        enum llama_vedic_preset vedic_preset;                       // vedic: Vyashti-Samashtih mixed-bit laptop preset
+        float vedic_sparse_target;                                  // vedic: Vilokanam target FFN sparsity (0 = off, e.g. 0.40)
+        const float * vedic_sparse_thresholds;                      // vedic: optional pre-calibrated per-layer tau_l [n_layer]
+        int32_t vedic_sparse_n_layers;                              // vedic: length of vedic_sparse_thresholds
     } llama_model_quantize_params;
 
     typedef struct llama_logit_bias {
@@ -1144,6 +1157,56 @@ extern "C" {
     // Set whether the context outputs embeddings or not
     // TODO: rename to avoid confusion with llama_get_embeddings()
     LLAMA_API void llama_set_embeddings(struct llama_context * ctx, bool embeddings);
+
+    // vedic-llama.cpp: Lopanasthapanabhyam FFN layer-skipping mask for draft-free self-speculative decoding
+    // Pass mask == NULL or n_layer == 0 to restore full unsampled model execution.
+    LLAMA_API void llama_set_vedic_skip_ffn_mask(struct llama_context * ctx, const bool * skip_ffn_mask, int32_t n_layer);
+
+    // vedic-llama.cpp: Vilokanam per-layer post-SwiGLU sparsity quantile calibrator
+    // Evaluates calibration tokens on ctx and fills thresholds_out[0..n_layer-1] with empirical quantile_p(|h^(l)|).
+    // Returns number of layers calibrated (> 0) on success, or negative error code.
+    LLAMA_API int32_t llama_vedic_calibrate_sparsity(
+            struct llama_context * ctx,
+            const llama_token    * tokens,
+            int32_t                n_tokens,
+            float                  target_sparsity,
+            float                * thresholds_out,
+            int32_t                n_layers_max);
+
+    // vedic-llama.cpp: Lopanasthapanabhyam draft-free self-speculative decoding API
+    typedef struct llama_vedic_spec_params {
+        int32_t n_draft;           // draft tokens per verification step (default: 4)
+        float   ffn_skip_ratio;    // fraction of middle FFN layers skipped in draft mode (default: 0.40)
+        float   min_accept_rate;   // EMA acceptance floor before auto-throttling (default: 0.45)
+        float   temperature;       // 0.0f = exact lossless greedy argmax; >0 = lossless Leviathan rejection sampling
+        uint32_t rng_seed;         // seed for stochastic rejection sampling (temp > 0)
+    } llama_vedic_spec_params;
+
+    typedef struct llama_vedic_spec_stats {
+        int64_t n_drafted;         // total draft tokens proposed
+        int64_t n_accepted;        // total draft tokens accepted verbatim
+        int64_t n_committed;       // total tokens emitted (accepted + bonus)
+        int64_t n_verify_steps;    // number of full-model verification batches
+        float   ema_accept_rate;   // current smoothed acceptance rate
+        bool    throttled_off;     // true if adaptive controller disabled drafting
+    } llama_vedic_spec_stats;
+
+    struct llama_vedic_spec_state;
+
+    LLAMA_API struct llama_vedic_spec_params   llama_vedic_spec_default_params(void);
+    LLAMA_API struct llama_vedic_spec_state  * llama_vedic_spec_init(struct llama_context * ctx, struct llama_vedic_spec_params params);
+    LLAMA_API void                             llama_vedic_spec_free(struct llama_vedic_spec_state * st);
+    // Execute one draft + exact-verify step starting from last_committed_tok at KV position cur_pos.
+    // Writes accepted_out[0..n_emitted-1] (up to n_draft + 1 tokens) and updates *cur_pos_inout.
+    // Returns number of emitted tokens (>= 1) on success, or < 0 on error.
+    LLAMA_API int32_t                          llama_vedic_spec_step(
+            struct llama_vedic_spec_state * st,
+            llama_seq_id                    seq_id,
+            llama_token                     last_committed_tok,
+            llama_pos                     * cur_pos_inout,
+            llama_token                   * accepted_out,
+            int32_t                         max_out);
+    LLAMA_API struct llama_vedic_spec_stats    llama_vedic_spec_get_stats(const struct llama_vedic_spec_state * st);
 
     // Set whether to use causal attention or not
     // If set to true, the model will only attend to the past tokens

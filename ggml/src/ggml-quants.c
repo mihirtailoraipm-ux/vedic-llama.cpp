@@ -3,6 +3,9 @@
 
 #include "ggml-quants.h"
 #include "ggml-impl.h"
+#ifdef GGML_USE_VEDIC
+#include "ggml-vedic.h"
+#endif
 #include "ggml-cpu/ggml-cpu-impl.h"
 #include "ggml-cpu.h"
 
@@ -5857,6 +5860,47 @@ bool ggml_validate_row_data(enum ggml_type type, const void * data, size_t nbyte
             {
                 VALIDATE_ROW_DATA_D_F16_IMPL(block_iq4_nl, data, nb);
             } break;
+#ifdef GGML_USE_VEDIC
+        case GGML_TYPE_KV_NQ4_H:
+            {
+                const block_kv_nq4_h * blk = (const block_kv_nq4_h *) data;
+                for (size_t i = 0; i < nb; ++i) {
+                    if (!validate_fp16(blk[i].d, i) || !validate_fp16(blk[i].base, i)) return false;
+                }
+            } break;
+        case GGML_TYPE_KV_NQ2_H:
+            {
+                const block_kv_nq2_h * blk = (const block_kv_nq2_h *) data;
+                for (size_t i = 0; i < nb; ++i) {
+                    if (!validate_fp16(blk[i].d, i) || !validate_fp16(blk[i].base, i)) return false;
+                }
+            } break;
+        case GGML_TYPE_VQ2_H:
+            {
+                const block_vq2_h * blk = (const block_vq2_h *) data;
+                for (size_t i = 0; i < nb; ++i) {
+                    if (!isfinite(blk[i].d)) return false;
+                }
+            } break;
+        case GGML_TYPE_VQ3_H:
+            {
+                const block_vq3_h * blk = (const block_vq3_h *) data;
+                for (size_t i = 0; i < nb; ++i) {
+                    if (!isfinite(blk[i].d)) return false;
+                }
+            } break;
+        case GGML_TYPE_VTQ1_5_H:
+            {
+                const block_vtq1_5_h * blk = (const block_vtq1_5_h *) data;
+                for (size_t i = 0; i < nb; ++i) {
+                    if (!isfinite(blk[i].d)) return false;
+                }
+            } break;
+        case GGML_TYPE_VQ2_S:
+            {
+                VALIDATE_ROW_DATA_D_F16_IMPL(block_vq2_s_col, data, nb);
+            } break;
+#endif
 
         case GGML_TYPE_I8:
         case GGML_TYPE_I16:

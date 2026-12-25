@@ -6,10 +6,13 @@
 
 #include "ggml-vedic.h"
 #include "llama-arch.h"
+#include "llama-context.h"
 #include "llama-hparams.h"
 #include "llama-impl.h"
 #include "llama-model-loader.h"
 
+#include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <stdexcept>
@@ -29,6 +32,91 @@ static bool parse_blk_tensor(const std::string & name, int & layer_out, std::str
     } catch (...) {
         return false;
     }
+}
+
+bool llama_vedic_is_ffn_down_weight(const std::string & name) {
+    int il = -1;
+    std::string suf;
+    return parse_blk_tensor(name, il, suf) && suf == "ffn_down.weight";
+}
+
+enum ggml_type llama_vedic_preset_target_type(
+        enum llama_vedic_preset preset,
+        const std::string     & name,
+        int                     n_layer,
+        int64_t                 ne0,
+        int64_t                 ne1,
+        bool                    sparse_enabled) {
+#ifdef GGML_USE_VEDIC
+    const bool div256 = (ne0 % QK_VEDIC) == 0;
+    const bool div64c = (ne1 % QK_VQ2_S) == 0;
+
+    if (sparse_enabled && llama_vedic_is_ffn_down_weight(name) && div64c) {
+        return GGML_TYPE_VQ2_S;
+    }
+    if (preset == LLAMA_VEDIC_PRESET_NONE) {
+        return GGML_TYPE_COUNT;
+    }
+
+    auto pick_vq = [&](enum ggml_type pref) -> enum ggml_type {
+        if ((pref == GGML_TYPE_VQ2_H || pref == GGML_TYPE_VQ3_H || pref == GGML_TYPE_VTQ1_5_H) && !div256) {
+            return GGML_TYPE_Q4_0;
+        }
+        return pref;
+    };
+
+    if (name == "token_embd.weight" || name == "output.weight") {
+        switch (preset) {
+            case LLAMA_VEDIC_PRESET_LAPTOP_8GB:     return pick_vq(GGML_TYPE_VQ3_H);
+            case LLAMA_VEDIC_PRESET_LAPTOP_16GB:    return div256 ? GGML_TYPE_Q4_K : GGML_TYPE_Q4_0;
+            case LLAMA_VEDIC_PRESET_ULTRA_2BIT:     return pick_vq(GGML_TYPE_VQ3_H);
+            case LLAMA_VEDIC_PRESET_TERNARY_NATIVE: return div256 ? GGML_TYPE_Q4_K : GGML_TYPE_Q4_0;
+            default:                                return GGML_TYPE_COUNT;
+        }
+    }
+
+    int il = -1;
+    std::string suf;
+    if (!parse_blk_tensor(name, il, suf)) {
+        return GGML_TYPE_COUNT;
+    }
+    if (suf.size() < 7 || suf.compare(suf.size() - 7, 7, ".weight") != 0) {
+        return GGML_TYPE_COUNT;
+    }
+    if (suf == "attn_norm.weight" || suf == "ffn_norm.weight") {
+        return GGML_TYPE_COUNT;
+    }
+
+    // Protect first 2 and last 2 transformer blocks when n_layer >= 6 (Vyashti-Samashtih)
+    const bool is_edge_layer = (n_layer >= 6) && (il < 2 || il >= n_layer - 2);
+
+    switch (preset) {
+        case LLAMA_VEDIC_PRESET_LAPTOP_8GB:
+        case LLAMA_VEDIC_PRESET_LAPTOP_16GB:
+            if (is_edge_layer || suf == "attn_v.weight" || suf == "attn_output.weight") {
+                return pick_vq(GGML_TYPE_VQ3_H);
+            }
+            return pick_vq(GGML_TYPE_VQ2_H);
+
+        case LLAMA_VEDIC_PRESET_ULTRA_2BIT:
+            if (is_edge_layer) {
+                return pick_vq(GGML_TYPE_VQ3_H);
+            }
+            if (suf == "ffn_down.weight" && !sparse_enabled) {
+                return pick_vq(GGML_TYPE_VTQ1_5_H);
+            }
+            return pick_vq(GGML_TYPE_VQ2_H);
+
+        case LLAMA_VEDIC_PRESET_TERNARY_NATIVE:
+            return pick_vq(GGML_TYPE_VTQ1_5_H);
+
+        default:
+            return GGML_TYPE_COUNT;
+    }
+#else
+    (void)preset; (void)name; (void)n_layer; (void)ne0; (void)ne1; (void)sparse_enabled;
+    return GGML_TYPE_COUNT;
+#endif
 }
 
 static std::vector<float> load_tensor_as_f32(
@@ -60,7 +148,28 @@ bool llama_vedic_rotator::init(
         const llama_model_quantize_params * params,
         gguf_context                      * ctx_out) {
 #ifdef GGML_USE_VEDIC
-    if (!params || !params->vedic_rotate) {
+    const bool want_sparse = params && (params->vedic_sparse_target > 0.0f || (params->vedic_sparse_thresholds && params->vedic_sparse_n_layers > 0));
+    const bool want_preset = params && (params->vedic_preset != LLAMA_VEDIC_PRESET_NONE);
+    const bool want_rotate = params && (params->vedic_rotate || want_preset);
+
+    sparse_enabled = want_sparse;
+
+    if (want_preset) {
+        gguf_set_val_u32(ctx_out, "vedic.preset", (uint32_t)params->vedic_preset);
+    }
+    if (want_sparse) {
+        gguf_set_val_bool(ctx_out, "vedic.sparse.enabled", true);
+        std::vector<float> taus((size_t)hparams.n_layer(), 0.0f);
+        if (params->vedic_sparse_thresholds && params->vedic_sparse_n_layers > 0) {
+            const int n_copy = std::min<int>((int)hparams.n_layer(), params->vedic_sparse_n_layers);
+            for (int l = 0; l < n_copy; ++l) {
+                taus[(size_t)l] = params->vedic_sparse_thresholds[l];
+            }
+        }
+        gguf_set_arr_data(ctx_out, "vedic.sparse.thresholds", GGUF_TYPE_FLOAT32, taus.data(), taus.size());
+    }
+
+    if (!want_rotate) {
         enabled = false;
         return false;
     }
@@ -69,7 +178,8 @@ bool llama_vedic_rotator::init(
     n_head_v_dim = (int32_t)hparams.n_embd_head_v();
     block_size_res = vedic_select_block_size(n_embd);
     seed           = (params->vedic_seed != 0) ? params->vedic_seed : VEDIC_DEFAULT_SEED;
-    ffn_down_rotated = params->vedic_rotate_ffn_down;
+    // ADR-003: NEVER rotate ffn_down input when Vilokanam sparsity is enabled!
+    ffn_down_rotated = want_sparse ? false : params->vedic_rotate_ffn_down;
 
     if (block_size_res < 16 || !vedic_is_valid_block_size(n_head_v_dim)) {
         throw std::runtime_error(
@@ -168,6 +278,9 @@ bool llama_vedic_rotator::needs_transform(const std::string & name) const {
 }
 
 bool llama_vedic_rotator::needs_full_tensor(const std::string & name) const {
+    if (sparse_enabled && llama_vedic_is_ffn_down_weight(name)) {
+        return true;
+    }
     if (!enabled) {
         return false;
     }
@@ -178,6 +291,15 @@ bool llama_vedic_rotator::needs_full_tensor(const std::string & name) const {
         return suf == "attn_output.weight" || suf == "ffn_down.weight";
     }
     return false;
+}
+
+bool llama_vedic_rotator::is_sparse_col_tensor(const std::string & name, enum ggml_type target_type, int64_t ne1) const {
+#ifdef GGML_USE_VEDIC
+    return sparse_enabled && target_type == GGML_TYPE_VQ2_S && llama_vedic_is_ffn_down_weight(name) && (ne1 % QK_VQ2_S) == 0;
+#else
+    (void)name; (void)target_type; (void)ne1;
+    return false;
+#endif
 }
 
 static void rotate_columns_f32(
@@ -329,4 +451,113 @@ void llama_vedic_rotator::transform_slab(
 #else
     (void)name; (void)data; (void)n_per_row; (void)nrows_cur;
 #endif
+}
+
+// ---------------------------------------------------------------------------
+// Step 2.3: Vilokanam Per-Layer Activation Sparsity Quantile Calibrator
+// ---------------------------------------------------------------------------
+
+struct vedic_calib_state {
+    int32_t                         n_layer;
+    std::vector<std::vector<float>> abs_mags;
+    ggml_backend_sched_eval_callback prev_cb;
+    void                           * prev_ud;
+};
+
+static bool vedic_calib_eval_cb(struct ggml_tensor * t, bool ask, void * user_data) {
+    auto * st = (vedic_calib_state *)user_data;
+    const char * name = ggml_get_name(t);
+    constexpr const char * prefix = "vedic_ffn_pre_down-";
+    constexpr size_t prefix_len   = 19;
+
+    if (name && std::strncmp(name, prefix, prefix_len) == 0) {
+        if (ask) {
+            return true;
+        }
+        const int il = std::atoi(name + prefix_len);
+        if (il >= 0 && il < st->n_layer && t->type == GGML_TYPE_F32) {
+            const int64_t ne = ggml_nelements(t);
+            std::vector<float> buf((size_t)ne);
+            ggml_backend_tensor_get(t, buf.data(), 0, (size_t)ne * sizeof(float));
+            auto & dst = st->abs_mags[(size_t)il];
+            dst.reserve(dst.size() + (size_t)ne);
+            for (int64_t i = 0; i < ne; ++i) {
+                dst.push_back(std::fabs(buf[(size_t)i]));
+            }
+        }
+        return true;
+    }
+    if (st->prev_cb) {
+        return st->prev_cb(t, ask, st->prev_ud);
+    }
+    return false;
+}
+
+int32_t llama_vedic_calibrate_sparsity(
+        struct llama_context * ctx,
+        const llama_token    * tokens,
+        int32_t                n_tokens,
+        float                  target_sparsity,
+        float                * thresholds_out,
+        int32_t                n_layers_max) {
+    if (!ctx || !tokens || n_tokens <= 0 || !thresholds_out || n_layers_max <= 0) {
+        return -1;
+    }
+    if (target_sparsity < 0.0f) target_sparsity = 0.0f;
+    if (target_sparsity > 0.95f) target_sparsity = 0.95f;
+
+    const llama_model * model = llama_get_model(ctx);
+    const int32_t n_layer = std::min<int32_t>(llama_model_n_layer(model), n_layers_max);
+
+    vedic_calib_state st;
+    st.n_layer  = n_layer;
+    st.abs_mags.resize((size_t)n_layer);
+    st.prev_cb  = ctx->get_cparams().cb_eval;
+    st.prev_ud  = ctx->get_cparams().cb_eval_user_data;
+
+    // Install lightweight evaluation observer on "vedic_ffn_pre_down-<il>"
+    auto & cparams = const_cast<llama_cparams &>(ctx->get_cparams());
+    cparams.cb_eval           = vedic_calib_eval_cb;
+    cparams.cb_eval_user_data = &st;
+
+    llama_memory_clear(llama_get_memory(ctx), true);
+    llama_batch_ext * batch = llama_batch_ext_init(ctx);
+    const int32_t max_batch = std::max<int32_t>(1, (int32_t)llama_n_batch(ctx));
+
+    int32_t rc = 0;
+    for (int32_t off = 0; off < n_tokens; off += max_batch) {
+        llama_batch_ext_clear(batch);
+        const int32_t chunk = std::min<int32_t>(max_batch, n_tokens - off);
+        for (int32_t i = 0; i < chunk; ++i) {
+            const int32_t idx = llama_batch_ext_add_token(batch, 0, tokens[off + i]);
+            llama_pos pos = off + i;
+            llama_batch_ext_set_pos(batch, idx, &pos);
+            llama_batch_ext_set_output_logits(batch, idx, i == chunk - 1);
+        }
+        rc = llama_process(ctx, LLAMA_PROCESS_TYPE_DECODE, batch);
+        if (rc != 0) {
+            break;
+        }
+    }
+
+    llama_batch_ext_free(batch);
+    cparams.cb_eval           = st.prev_cb;
+    cparams.cb_eval_user_data = st.prev_ud;
+
+    if (rc != 0) {
+        return -2;
+    }
+
+    for (int32_t il = 0; il < n_layer; ++il) {
+        auto & mags = st.abs_mags[(size_t)il];
+        if (mags.empty() || target_sparsity <= 0.0f) {
+            thresholds_out[il] = 0.0f;
+            continue;
+        }
+        const size_t k = std::min<size_t>(mags.size() - 1, (size_t)((double)target_sparsity * (double)mags.size()));
+        std::nth_element(mags.begin(), mags.begin() + (ptrdiff_t)k, mags.end());
+        thresholds_out[il] = mags[k];
+    }
+
+    return n_layer;
 }

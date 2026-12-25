@@ -40,6 +40,7 @@ set(LLAMA_CORE_SOURCES
     llama-quant.cpp
     llama-sampler.cpp
     llama-vedic.cpp
+    llama-vedic-spec.cpp
     llama-vocab.cpp
     llama-vocab-regex.cpp
     unicode-data.cpp

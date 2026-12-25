@@ -3597,12 +3597,36 @@ static void llama_model_quantize_impl(const std::string & fname_inp, const std::
 
         uint16_t i_split = params->keep_split ? it->idx : 0;
         if (!ctx_outs[i_split]) { ctx_outs[i_split].reset(gguf_init_empty()); }
-        gguf_add_tensor(ctx_outs[i_split].get(), tensor);
 
         metadata[i].allows_quantization = tensor_allows_quantization(params, model->arch, tensor);
 
         if (metadata[i].allows_quantization) { metadata[i].target_type = llama_tensor_get_type(qs, params, tensor, default_type, metadata[i]); }
         else { metadata[i].target_type = tensor->type; }
+
+        // Apply Vyashti-Samashtih preset or Vilokanam sparse column-strip override if configured
+        const bool vedic_sparse_req = (params->vedic_sparse_target > 0.0f) || (params->vedic_sparse_thresholds && params->vedic_sparse_n_layers > 0);
+        if (metadata[i].allows_quantization && (params->vedic_preset != LLAMA_VEDIC_PRESET_NONE || vedic_sparse_req)) {
+            const ggml_type vtype = llama_vedic_preset_target_type(
+                params->vedic_preset, metadata[i].name, (int)model->hparams.n_layer(), tensor->ne[0], tensor->ne[1], vedic_sparse_req);
+            if (vtype != GGML_TYPE_COUNT) {
+                metadata[i].target_type = vtype;
+            }
+        }
+
+        const bool is_vedic_sparse_col = vedic_sparse_req &&
+            metadata[i].target_type == GGML_TYPE_VQ2_S &&
+            llama_vedic_is_ffn_down_weight(metadata[i].name) &&
+            (tensor->ne[1] % 64) == 0;
+
+        if (is_vedic_sparse_col) {
+            struct ggml_tensor t_trans = *tensor;
+            t_trans.ne[0] = tensor->ne[1];
+            t_trans.ne[1] = tensor->ne[0];
+            t_trans.type  = GGML_TYPE_VQ2_S;
+            gguf_add_tensor(ctx_outs[i_split].get(), &t_trans);
+        } else {
+            gguf_add_tensor(ctx_outs[i_split].get(), tensor);
+        }
 
         if (metadata[i].allows_quantization && unused_kv_tensors.count(metadata[i].name)) {
             metadata[i].target_type = tensor_type_fallback(qs, tensor, GGML_TYPE_Q4_0);
@@ -3825,17 +3849,22 @@ static void llama_model_quantize_impl(const std::string & fname_inp, const std::
         const ggml_type new_type = tm.target_type;
 
         // If we've decided to quantize to the same type the tensor is already in then there's nothing to do
-        // (unless Vedic offline rotation must transform this tensor in FP32).
-        const bool vedic_transform = vedic_rot.needs_transform(tm.name);
-        bool quantize = cur_type != new_type || vedic_transform;
+        // (unless Vedic offline rotation or sparse column-strip transposition must transform this tensor).
+        const bool vedic_transform  = vedic_rot.needs_transform(tm.name);
+        const bool vedic_sparse_col = vedic_rot.is_sparse_col_tensor(tm.name, new_type, tensor->ne[1]);
+        bool quantize = cur_type != new_type || vedic_transform || vedic_sparse_col;
 
         size_t new_size;
 
         if (params->dry_run) {
             // the --dry-run option calculates the final quantization size without quantizing
             if (quantize) {
-                new_size = ggml_nrows(tensor) * ggml_row_size(new_type, tensor->ne[0]);
-                LLAMA_LOG_INFO("size = %.2f MiB -> %.2f MiB (%s)\n", tensor_size/1024.0/1024.0, new_size/1024.0/1024.0, ggml_type_name(new_type));
+                new_size = vedic_sparse_col
+                         ? (size_t)tensor->ne[0] * ggml_row_size(new_type, tensor->ne[1])
+                         : (size_t)ggml_nrows(tensor) * ggml_row_size(new_type, tensor->ne[0]);
+                LLAMA_LOG_INFO("size = %.2f MiB -> %.2f MiB (%s%s)\n",
+                               tensor_size/1024.0/1024.0, new_size/1024.0/1024.0,
+                               ggml_type_name(new_type), vedic_sparse_col ? " col-strip" : "");
                 if (!will_require_imatrix && tm.requires_imatrix) { will_require_imatrix = true; }
             } else {
                 new_size = tensor_size;
@@ -3940,6 +3969,25 @@ static void llama_model_quantize_impl(const std::string & fname_inp, const std::
                         f32_data = (const float *) f32_conv_buf.data();
                     }
 
+                    if (vedic_sparse_col) {
+                        // Transpose [n_ff, n_embd] -> [n_embd, n_ff] column-strip layout for zero-DRAM-read sparse AXPY
+                        GGML_ASSERT(nrows_cur == nrows_total);
+                        std::vector<float> f32_trans((size_t)(nrows_cur * n_per_row));
+                        for (int64_t r = 0; r < nrows_cur; ++r) {
+                            for (int64_t c = 0; c < n_per_row; ++c) {
+                                f32_trans[(size_t)(c * nrows_cur + r)] = f32_data[r * n_per_row + c];
+                            }
+                        }
+                        const size_t size_col = (size_t)n_per_row * ggml_row_size(new_type, nrows_cur);
+                        if (work.size() < size_col) {
+                            work.resize(size_col);
+                        }
+                        const size_t size_cur = ggml_quantize_chunk(new_type, f32_trans.data(), work.data(), 0, n_per_row, nrows_cur, nullptr);
+                        fout.write((const char *) work.data(), size_cur);
+                        new_size += size_cur;
+                        continue;
+                    }
+
                     if (work.size() < nrows_cur*row_size_dst) {
                         work.resize(nrows_cur*row_size_dst);
                     }
@@ -4013,7 +4061,11 @@ llama_model_quantize_params llama_model_quantize_default_params() {
         /*.dkl_probes                  =*/ nullptr,
         /*.vedic_rotate                =*/ false,
         /*.vedic_rotate_ffn_down       =*/ true,
-        /*.vedic_seed                  =*/ 0
+        /*.vedic_seed                  =*/ 0,
+        /*.vedic_preset                =*/ LLAMA_VEDIC_PRESET_NONE,
+        /*.vedic_sparse_target         =*/ 0.0f,
+        /*.vedic_sparse_thresholds     =*/ nullptr,
+        /*.vedic_sparse_n_layers       =*/ 0
     };
 
     return result;

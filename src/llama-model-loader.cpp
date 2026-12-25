@@ -1499,7 +1499,20 @@ struct ggml_tensor * llama_model_loader::create_tensor(
     }
 
     LLAMA_LOG_DEBUG("%s: loading tensor %s\n", __func__, tn.str().c_str());
-    const struct ggml_tensor * cur = check_tensor_dims(tn.str(), ne, !(flags & TENSOR_NOT_REQUIRED), flags & TENSOR_ALLOW_RESHAPE);
+    const struct ggml_tensor * cur = nullptr;
+#ifdef GGML_USE_VEDIC
+    if (hparams.vedic.sparse_enabled && tn.tensor == LLM_TENSOR_FFN_DOWN && ne.size() == 2) {
+        const auto * meta_t = get_tensor_meta(tn.str().c_str());
+        if (meta_t && meta_t->type == GGML_TYPE_VQ2_S) {
+            const int64_t ne0_orig = ne.begin()[0];
+            const int64_t ne1_orig = ne.begin()[1];
+            cur = check_tensor_dims(tn.str(), { ne1_orig, ne0_orig }, !(flags & TENSOR_NOT_REQUIRED), flags & TENSOR_ALLOW_RESHAPE);
+        }
+    }
+#endif
+    if (cur == nullptr) {
+        cur = check_tensor_dims(tn.str(), ne, !(flags & TENSOR_NOT_REQUIRED), flags & TENSOR_ALLOW_RESHAPE);
+    }
     if (cur == NULL) {
         return NULL;
     }

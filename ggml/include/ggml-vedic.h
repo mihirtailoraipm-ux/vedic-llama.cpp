@@ -55,12 +55,73 @@ typedef struct {
     uint8_t     qs[QK_KV_NQ2_H / 4];// 128 x 2-bit symmetric Vinculum codes {0,1,2,3}
 } block_kv_nq2_h;
 
+// ---------------------------------------------------------------------------
+// Milestone 2: Sign-Plane Vinculum Weight Blocks & Overflow-Safe LUT Activations
+// ---------------------------------------------------------------------------
+
+#define QK_VEDIC 256  // 8 sub-blocks of 32 weights (Vyashti-Samashti)
+
+// 2-bit Vinculum Packed Block: w = d * (scales[sb]/255.0f) * (2*c - 3), c in {0..3} -> {-3,-1,+1,+3}
+// Lane-interleaved 64-weight chunks (4 weights/byte): 4 vector loads unpack all 256 weights with zero shuffles!
+// Size: 4 + 8 + 64 = 76 bytes / 256 weights = 2.375 bpw
+typedef struct {
+    float   d;                      // FP32 super-block scale (Samashti / Whole)
+    uint8_t scales[8];              // 8 x uint8 sub-block scales (Vyashti / Parts; 0..255)
+    uint8_t qs[QK_VEDIC / 4];       // 64 bytes: 4 chunks x 16 bytes, bits [0..1],[2..3],[4..5],[6..7] = 4x16 lanes
+} block_vq2_h;
+
+// 3-bit Vinculum Packed Block: w = d * (scales[sb]/255.0f) * (2*c - 7), c in {0..7} -> {-7,-5,-3,-1,+1,+3,+5,+7}
+// Size: 4 + 8 + 64 + 32 = 108 bytes / 256 weights = 3.375 bpw
+typedef struct {
+    float   d;                      // FP32 super-block scale
+    uint8_t scales[8];              // 8 x uint8 sub-block scales (0..255)
+    uint8_t qs_lo[QK_VEDIC / 4];    // 64 bytes: low 2 bits (lane-interleaved 64-weight chunks)
+    uint8_t qs_hi[QK_VEDIC / 8];    // 32 bytes: high 1 bit (lane-interleaved 128-weight chunks, 8x16 lanes)
+} block_vq3_h;
+
+// 1.58-bit Vinculum Ternary Block: w = d * t_i, t_i in {-1, 0, +1}, 5 trits/byte (3^5 = 243 < 256)
+// Size: 4 + 52 = 56 bytes / 256 weights = 1.750 bpw
+typedef struct {
+    float   d;                      // FP32 super-block scale
+    uint8_t qs[52];                 // 52 bytes: holds 260 trits (>= 256)
+} block_vtq1_5_h;
+
+// 2-bit Column-Strip Vinculum Block for Vilokanam Sparse W_down AXPY (64 weights in 1x16B SIMD load!)
+// Size: 2 + 16 = 18 bytes / 64 weights = 2.250 bpw
+#define QK_VQ2_S 64
+typedef struct {
+    ggml_fp16_t d;                  // FP16 strip scale
+    uint8_t     qs[16];             // 16 bytes: 4x16 lane-interleaved 2-bit Vinculum codes {0..3}
+} block_vq2_s_col;
+
+// Overflow-Safe 16-Entry Int8 Activation LUT + Full 8-Bit Activation Block (Sankalana-Vyavakalanabhyam)
+//   - lut[8][16]: 5-bit pre-scaled |a_i| <= 31 -> |+-a0 +-a1 +-a2 +-a3| <= 124 < 127 (0-mul LUT-GEMV)
+//   - a8[32]:     7-bit signed int8 [-127, +127] for zero-gather SIMD dotprod/AVX2 streaming
+// Size: 4 + 4 + 32 + 128 = 168 bytes / 32 activations
+#define QK_VEDIC_LUT 32
+typedef struct {
+    float  s_x;                     // amax / 31.0f scale for overflow-safe 16-entry LUT
+    float  s_x8;                    // amax / 127.0f scale for full-precision int8 streaming
+    int8_t a8[32];                  // 32 x int8 [-127..+127] quantized activations
+    int8_t lut[8][16];              // 8 groups of 4 activations x 16 signed 4-sums ([-124..+124])
+} block_vedic_lut;
+
 #ifdef __cplusplus
-static_assert(sizeof(block_kv_nq4_h) == 68, "block_kv_nq4_h must be exactly 68 bytes (4.25 bpw)");
-static_assert(sizeof(block_kv_nq2_h) == 36, "block_kv_nq2_h must be exactly 36 bytes (2.25 bpw)");
+static_assert(sizeof(block_kv_nq4_h)    == 68,  "block_kv_nq4_h must be 68 bytes (4.25 bpw)");
+static_assert(sizeof(block_kv_nq2_h)    == 36,  "block_kv_nq2_h must be 36 bytes (2.25 bpw)");
+static_assert(sizeof(block_vq2_h)       == 76,  "block_vq2_h must be 76 bytes (2.375 bpw)");
+static_assert(sizeof(block_vq3_h)       == 108, "block_vq3_h must be 108 bytes (3.375 bpw)");
+static_assert(sizeof(block_vtq1_5_h)    == 56,  "block_vtq1_5_h must be 56 bytes (1.75 bpw)");
+static_assert(sizeof(block_vq2_s_col)   == 18,  "block_vq2_s_col must be 18 bytes (2.25 bpw)");
+static_assert(sizeof(block_vedic_lut)   == 168, "block_vedic_lut must be 168 bytes");
 #else
-_Static_assert(sizeof(block_kv_nq4_h) == 68, "block_kv_nq4_h must be exactly 68 bytes (4.25 bpw)");
-_Static_assert(sizeof(block_kv_nq2_h) == 36, "block_kv_nq2_h must be exactly 36 bytes (2.25 bpw)");
+_Static_assert(sizeof(block_kv_nq4_h)   == 68,  "block_kv_nq4_h must be 68 bytes (4.25 bpw)");
+_Static_assert(sizeof(block_kv_nq2_h)   == 36,  "block_kv_nq2_h must be 36 bytes (2.25 bpw)");
+_Static_assert(sizeof(block_vq2_h)      == 76,  "block_vq2_h must be 76 bytes (2.375 bpw)");
+_Static_assert(sizeof(block_vq3_h)      == 108, "block_vq3_h must be 108 bytes (3.375 bpw)");
+_Static_assert(sizeof(block_vtq1_5_h)   == 56,  "block_vtq1_5_h must be 56 bytes (1.75 bpw)");
+_Static_assert(sizeof(block_vq2_s_col)  == 18,  "block_vq2_s_col must be 18 bytes (2.25 bpw)");
+_Static_assert(sizeof(block_vedic_lut)  == 168, "block_vedic_lut must be 168 bytes");
 #endif
 
 // ---------------------------------------------------------------------------
@@ -147,6 +208,64 @@ GGML_API void ggml_vec_dot_kv_nq2_h_f32(
         const void  * GGML_RESTRICT vy,
         size_t        by,
         int           nrc);
+
+// ---------------------------------------------------------------------------
+// Stage 2A: Vinculum Sign-Plane Weight Quants & Overflow-Safe LUT API
+// ---------------------------------------------------------------------------
+
+GGML_API void quantize_row_vedic_lut_ref(const float * GGML_RESTRICT x, block_vedic_lut * GGML_RESTRICT y, int64_t k);
+GGML_API void quantize_row_vedic_lut    (const float * GGML_RESTRICT x, void            * GGML_RESTRICT y, int64_t k);
+
+GGML_API void   quantize_row_vq2_h_ref  (const float * GGML_RESTRICT x, block_vq2_h * GGML_RESTRICT y, int64_t k);
+GGML_API void   quantize_row_vq2_h      (const float * GGML_RESTRICT x, void        * GGML_RESTRICT y, int64_t k);
+GGML_API void   dequantize_row_vq2_h    (const block_vq2_h * GGML_RESTRICT x, float * GGML_RESTRICT y, int64_t k);
+GGML_API size_t quantize_vq2_h          (const float * GGML_RESTRICT src, void * GGML_RESTRICT dst, int64_t nrow, int64_t n_per_row, const float * quant_weights);
+GGML_API void   ggml_vec_dot_vq2_h_vedic_lut(int n, float * GGML_RESTRICT s, size_t bs, const void * GGML_RESTRICT vx, size_t bx, const void * GGML_RESTRICT vy, size_t by, int nrc);
+
+GGML_API void   quantize_row_vq3_h_ref  (const float * GGML_RESTRICT x, block_vq3_h * GGML_RESTRICT y, int64_t k);
+GGML_API void   quantize_row_vq3_h      (const float * GGML_RESTRICT x, void        * GGML_RESTRICT y, int64_t k);
+GGML_API void   dequantize_row_vq3_h    (const block_vq3_h * GGML_RESTRICT x, float * GGML_RESTRICT y, int64_t k);
+GGML_API size_t quantize_vq3_h          (const float * GGML_RESTRICT src, void * GGML_RESTRICT dst, int64_t nrow, int64_t n_per_row, const float * quant_weights);
+GGML_API void   ggml_vec_dot_vq3_h_vedic_lut(int n, float * GGML_RESTRICT s, size_t bs, const void * GGML_RESTRICT vx, size_t bx, const void * GGML_RESTRICT vy, size_t by, int nrc);
+
+GGML_API void   quantize_row_vtq1_5_h_ref(const float * GGML_RESTRICT x, block_vtq1_5_h * GGML_RESTRICT y, int64_t k);
+GGML_API void   quantize_row_vtq1_5_h    (const float * GGML_RESTRICT x, void           * GGML_RESTRICT y, int64_t k);
+GGML_API void   dequantize_row_vtq1_5_h  (const block_vtq1_5_h * GGML_RESTRICT x, float * GGML_RESTRICT y, int64_t k);
+GGML_API size_t quantize_vtq1_5_h        (const float * GGML_RESTRICT src, void * GGML_RESTRICT dst, int64_t nrow, int64_t n_per_row, const float * quant_weights);
+GGML_API void   ggml_vec_dot_vtq1_5_h_f32(int n, float * GGML_RESTRICT s, size_t bs, const void * GGML_RESTRICT vx, size_t bx, const void * GGML_RESTRICT vy, size_t by, int nrc);
+
+GGML_API void   quantize_row_vq2_s_ref  (const float * GGML_RESTRICT x, block_vq2_s_col * GGML_RESTRICT y, int64_t k);
+GGML_API void   quantize_row_vq2_s      (const float * GGML_RESTRICT x, void            * GGML_RESTRICT y, int64_t k);
+GGML_API void   dequantize_row_vq2_s    (const block_vq2_s_col * GGML_RESTRICT x, float * GGML_RESTRICT y, int64_t k);
+GGML_API size_t quantize_vq2_s          (const float * GGML_RESTRICT src, void * GGML_RESTRICT dst, int64_t nrow, int64_t n_per_row, const float * quant_weights);
+GGML_API void   ggml_vec_dot_vq2_s_vedic_lut(int n, float * GGML_RESTRICT s, size_t bs, const void * GGML_RESTRICT vx, size_t bx, const void * GGML_RESTRICT vy, size_t by, int nrc);
+
+// Stage 2B: Multi-row SIMD LUT-GEMV (vqtbl1q_s8 / _mm256_shuffle_epi8) & Vilokanam Sparse Column AXPY
+GGML_API void vedic_gemv_vq2_h_lut(
+        int64_t                 ne00,
+        int64_t                 ne01,
+        const block_vq2_h     * GGML_RESTRICT W,
+        const block_vedic_lut * GGML_RESTRICT x_lut,
+        float                 * GGML_RESTRICT y);
+
+GGML_API void vedic_gemv_vq3_h_lut(
+        int64_t                 ne00,
+        int64_t                 ne01,
+        const block_vq3_h     * GGML_RESTRICT W,
+        const block_vedic_lut * GGML_RESTRICT x_lut,
+        float                 * GGML_RESTRICT y);
+
+// Vilokanam Sparse Column-Strip AXPY: y[0..n_out-1] = sum_{|h[j]| >= tau} h[j] * W_col[j]
+// Returns number of active columns executed (for telemetry / sparsity verification).
+GGML_API int64_t vedic_sparse_axpy_vq2_s(
+        int64_t                 n_out,
+        int64_t                 n_in,
+        const block_vq2_s_col * GGML_RESTRICT W_col,
+        const float           * GGML_RESTRICT h,
+        float                   tau,
+        float                 * GGML_RESTRICT y,
+        int64_t                 strip_start,
+        int64_t                 strip_end);
 
 #ifdef __cplusplus
 }

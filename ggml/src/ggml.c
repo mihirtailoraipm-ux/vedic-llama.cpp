@@ -970,6 +970,44 @@ static const struct ggml_type_traits type_traits[GGML_TYPE_COUNT] = {
         .to_float                 = (ggml_to_float_t) dequantize_row_kv_nq2_h,
         .from_float_ref           = (ggml_from_float_t) quantize_row_kv_nq2_h_ref,
     },
+    [GGML_TYPE_VQ2_H] = {
+        .type_name                = "vq2_h",
+        .blck_size                = QK_VEDIC,
+        .type_size                = sizeof(block_vq2_h),
+        .is_quantized             = true,
+        .to_float                 = (ggml_to_float_t) dequantize_row_vq2_h,
+        .from_float_ref           = (ggml_from_float_t) quantize_row_vq2_h_ref,
+    },
+    [GGML_TYPE_VQ3_H] = {
+        .type_name                = "vq3_h",
+        .blck_size                = QK_VEDIC,
+        .type_size                = sizeof(block_vq3_h),
+        .is_quantized             = true,
+        .to_float                 = (ggml_to_float_t) dequantize_row_vq3_h,
+        .from_float_ref           = (ggml_from_float_t) quantize_row_vq3_h_ref,
+    },
+    [GGML_TYPE_VTQ1_5_H] = {
+        .type_name                = "vtq1_5_h",
+        .blck_size                = QK_VEDIC,
+        .type_size                = sizeof(block_vtq1_5_h),
+        .is_quantized             = true,
+        .to_float                 = (ggml_to_float_t) dequantize_row_vtq1_5_h,
+        .from_float_ref           = (ggml_from_float_t) quantize_row_vtq1_5_h_ref,
+    },
+    [GGML_TYPE_VQ2_S] = {
+        .type_name                = "vq2_s",
+        .blck_size                = QK_VQ2_S,
+        .type_size                = sizeof(block_vq2_s_col),
+        .is_quantized             = true,
+        .to_float                 = (ggml_to_float_t) dequantize_row_vq2_s,
+        .from_float_ref           = (ggml_from_float_t) quantize_row_vq2_s_ref,
+    },
+    [GGML_TYPE_VEDIC_LUT] = {
+        .type_name                = "vedic_lut",
+        .blck_size                = QK_VEDIC_LUT,
+        .type_size                = sizeof(block_vedic_lut),
+        .is_quantized             = true,
+    },
 #endif
     [36] = { // GGML_TYPE_IQ4_NL_4_4
         .type_name                = "TYPE_IQ4_NL_4_4 REMOVED, use IQ4_NL with runtime repacking",
@@ -1151,9 +1189,10 @@ static const char * GGML_OP_NAME[GGML_OP_COUNT] = {
     "SIGMOID_BACK",
 
     "VEDIC_FWHT",
+    "VEDIC_SPARSE_AXPY",
 };
 
-static_assert(GGML_OP_COUNT == 102, "GGML_OP_COUNT != 102");
+static_assert(GGML_OP_COUNT == 103, "GGML_OP_COUNT != 103");
 
 static const char * GGML_OP_SYMBOL[GGML_OP_COUNT] = {
     "none",
@@ -1270,9 +1309,10 @@ static const char * GGML_OP_SYMBOL[GGML_OP_COUNT] = {
     "sigmoid_back(x)",
 
     "vedic_fwht(x)",
+    "vedic_sparse_axpy(W, x)",
 };
 
-static_assert(GGML_OP_COUNT == 102, "GGML_OP_COUNT != 102");
+static_assert(GGML_OP_COUNT == 103, "GGML_OP_COUNT != 103");
 
 static_assert(GGML_OP_POOL_COUNT == 2, "GGML_OP_POOL_COUNT != 2");
 
@@ -6495,6 +6535,27 @@ struct ggml_tensor * ggml_vedic_fwht(
     return result;
 }
 
+struct ggml_tensor * ggml_vedic_mul_mat_sparse_col(
+        struct ggml_context * ctx,
+        struct ggml_tensor  * w_col,
+        struct ggml_tensor  * h,
+        float                 tau) {
+    GGML_ASSERT(w_col->type == GGML_TYPE_VQ2_S);
+    GGML_ASSERT(h->type == GGML_TYPE_F32);
+    GGML_ASSERT(w_col->ne[1] == h->ne[0]);
+    GGML_ASSERT((w_col->ne[0] % QK_VQ2_S) == 0);
+
+    const int64_t ne[4] = { w_col->ne[0], h->ne[1], h->ne[2], h->ne[3] };
+    struct ggml_tensor * result = ggml_new_tensor(ctx, GGML_TYPE_F32, 4, ne);
+
+    ggml_set_op_params_f32(result, 0, tau);
+    result->op     = GGML_OP_VEDIC_SPARSE_AXPY;
+    result->src[0] = w_col;
+    result->src[1] = h;
+
+    return result;
+}
+
 // ggml_cross_entropy_loss
 
 struct ggml_tensor * ggml_cross_entropy_loss(
@@ -8453,6 +8514,10 @@ size_t ggml_quantize_chunk(
 #ifdef GGML_USE_VEDIC
         case GGML_TYPE_KV_NQ4_H: result = quantize_kv_nq4_h(src + start, (char *) dst + start_row * row_size, nrows, n_per_row, imatrix); break;
         case GGML_TYPE_KV_NQ2_H: result = quantize_kv_nq2_h(src + start, (char *) dst + start_row * row_size, nrows, n_per_row, imatrix); break;
+        case GGML_TYPE_VQ2_H:    result = quantize_vq2_h   (src + start, (char *) dst + start_row * row_size, nrows, n_per_row, imatrix); break;
+        case GGML_TYPE_VQ3_H:    result = quantize_vq3_h   (src + start, (char *) dst + start_row * row_size, nrows, n_per_row, imatrix); break;
+        case GGML_TYPE_VTQ1_5_H: result = quantize_vtq1_5_h(src + start, (char *) dst + start_row * row_size, nrows, n_per_row, imatrix); break;
+        case GGML_TYPE_VQ2_S:    result = quantize_vq2_s   (src + start, (char *) dst + start_row * row_size, nrows, n_per_row, imatrix); break;
 #endif
         case GGML_TYPE_IQ2_XXS: result = quantize_iq2_xxs(src + start, (char *) dst + start_row * row_size, nrows, n_per_row, imatrix); break;
         case GGML_TYPE_IQ2_XS:  result = quantize_iq2_xs (src + start, (char *) dst + start_row * row_size, nrows, n_per_row, imatrix); break;

@@ -345,6 +345,10 @@ static int test_vec_dot_q(bool verbose) {
                 type == GGML_TYPE_IQ2_S   ? MAX_QUANTIZATION_TOTAL_ERROR_2BITS :
 #ifdef GGML_USE_VEDIC
                 type == GGML_TYPE_KV_NQ2_H ? MAX_QUANTIZATION_TOTAL_ERROR_2BITS :
+                type == GGML_TYPE_VQ2_H    ? MAX_QUANTIZATION_TOTAL_ERROR_2BITS :
+                type == GGML_TYPE_VQ2_S    ? MAX_QUANTIZATION_TOTAL_ERROR_2BITS :
+                type == GGML_TYPE_VQ3_H    ? MAX_QUANTIZATION_TOTAL_ERROR_3BITS :
+                type == GGML_TYPE_VTQ1_5_H ? MAX_QUANTIZATION_TOTAL_ERROR_TERNARY :
 #endif
                 type == GGML_TYPE_Q3_K    ? MAX_QUANTIZATION_TOTAL_ERROR_3BITS :
                 type == GGML_TYPE_IQ3_S   ? MAX_QUANTIZATION_TOTAL_ERROR_3BITS :
@@ -368,11 +372,17 @@ static int test_vec_dot_q(bool verbose) {
                 type == GGML_TYPE_IQ3_XXS || type == GGML_TYPE_IQ3_S || type == GGML_TYPE_IQ2_S
 #ifdef GGML_USE_VEDIC
                 || type == GGML_TYPE_KV_NQ2_H
+                || type == GGML_TYPE_VQ3_H
 #endif
                 ? MAX_DOT_PRODUCT_ERROR_LOWBIT
                 : type == GGML_TYPE_Q1_0
                 ? MAX_DOT_PRODUCT_ERROR_BINARY
                 : type == GGML_TYPE_TQ1_0 || type == GGML_TYPE_TQ2_0 || type == GGML_TYPE_Q2_0 || type == GGML_TYPE_PTQ1_0
+#ifdef GGML_USE_VEDIC
+                || type == GGML_TYPE_VQ2_H
+                || type == GGML_TYPE_VQ2_S
+                || type == GGML_TYPE_VTQ1_5_H
+#endif
                 ? MAX_DOT_PRODUCT_ERROR_TERNARY
                 : type == GGML_TYPE_NVFP4
                 ? MAX_DOT_PRODUCT_ERROR_FP4

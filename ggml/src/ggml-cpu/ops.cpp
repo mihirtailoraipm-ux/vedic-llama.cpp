@@ -697,6 +697,10 @@ void ggml_compute_forward_add(
 #ifdef GGML_USE_VEDIC
         case GGML_TYPE_KV_NQ4_H:
         case GGML_TYPE_KV_NQ2_H:
+        case GGML_TYPE_VQ2_H:
+        case GGML_TYPE_VQ3_H:
+        case GGML_TYPE_VTQ1_5_H:
+        case GGML_TYPE_VQ2_S:
 #endif
         case GGML_TYPE_IQ2_XXS:
         case GGML_TYPE_IQ2_XS:
@@ -1160,6 +1164,10 @@ void ggml_compute_forward_add1(
 #ifdef GGML_USE_VEDIC
         case GGML_TYPE_KV_NQ4_H:
         case GGML_TYPE_KV_NQ2_H:
+        case GGML_TYPE_VQ2_H:
+        case GGML_TYPE_VQ3_H:
+        case GGML_TYPE_VTQ1_5_H:
+        case GGML_TYPE_VQ2_S:
 #endif
         case GGML_TYPE_IQ2_XXS:
         case GGML_TYPE_IQ2_XS:
@@ -1297,6 +1305,10 @@ void ggml_compute_forward_acc(
 #ifdef GGML_USE_VEDIC
         case GGML_TYPE_KV_NQ4_H:
         case GGML_TYPE_KV_NQ2_H:
+        case GGML_TYPE_VQ2_H:
+        case GGML_TYPE_VQ3_H:
+        case GGML_TYPE_VTQ1_5_H:
+        case GGML_TYPE_VQ2_S:
 #endif
         case GGML_TYPE_IQ2_XXS:
         case GGML_TYPE_IQ2_XS:
@@ -5065,6 +5077,10 @@ void ggml_compute_forward_out_prod(
 #ifdef GGML_USE_VEDIC
         case GGML_TYPE_KV_NQ4_H:
         case GGML_TYPE_KV_NQ2_H:
+        case GGML_TYPE_VQ2_H:
+        case GGML_TYPE_VQ3_H:
+        case GGML_TYPE_VTQ1_5_H:
+        case GGML_TYPE_VQ2_S:
 #endif
         case GGML_TYPE_IQ2_XXS:
         case GGML_TYPE_IQ2_XS:
@@ -5401,6 +5417,10 @@ void ggml_compute_forward_set(
 #ifdef GGML_USE_VEDIC
         case GGML_TYPE_KV_NQ4_H:
         case GGML_TYPE_KV_NQ2_H:
+        case GGML_TYPE_VQ2_H:
+        case GGML_TYPE_VQ3_H:
+        case GGML_TYPE_VTQ1_5_H:
+        case GGML_TYPE_VQ2_S:
 #endif
         case GGML_TYPE_IQ2_XXS:
         case GGML_TYPE_IQ2_XS:
@@ -5632,6 +5652,10 @@ void ggml_compute_forward_get_rows(
 #ifdef GGML_USE_VEDIC
         case GGML_TYPE_KV_NQ4_H:
         case GGML_TYPE_KV_NQ2_H:
+        case GGML_TYPE_VQ2_H:
+        case GGML_TYPE_VQ3_H:
+        case GGML_TYPE_VTQ1_5_H:
+        case GGML_TYPE_VQ2_S:
 #endif
         case GGML_TYPE_IQ2_XXS:
         case GGML_TYPE_IQ2_XS:
@@ -6373,6 +6397,10 @@ void ggml_compute_forward_clamp(
 #ifdef GGML_USE_VEDIC
         case GGML_TYPE_KV_NQ4_H:
         case GGML_TYPE_KV_NQ2_H:
+        case GGML_TYPE_VQ2_H:
+        case GGML_TYPE_VQ3_H:
+        case GGML_TYPE_VTQ1_5_H:
+        case GGML_TYPE_VQ2_S:
 #endif
         case GGML_TYPE_IQ2_XXS:
         case GGML_TYPE_IQ2_XS:
@@ -6384,6 +6412,9 @@ void ggml_compute_forward_clamp(
         case GGML_TYPE_IQ3_S:
         case GGML_TYPE_IQ2_S:
         case GGML_TYPE_Q8_K:
+#ifdef GGML_USE_VEDIC
+        case GGML_TYPE_VEDIC_LUT:
+#endif
         case GGML_TYPE_I8:
         case GGML_TYPE_I16:
         case GGML_TYPE_I32:
@@ -13143,5 +13174,49 @@ void ggml_compute_forward_vedic_fwht(const ggml_compute_params * params, ggml_te
     GGML_UNUSED(params);
     GGML_UNUSED(dst);
     GGML_ABORT("GGML_OP_VEDIC_FWHT requires -DGGML_VEDIC=ON");
+#endif
+}
+
+void ggml_compute_forward_vedic_sparse_axpy(const ggml_compute_params * params, ggml_tensor * dst) {
+#ifdef GGML_USE_VEDIC
+    const ggml_tensor * w_col = dst->src[0];
+    const ggml_tensor * h     = dst->src[1];
+    GGML_ASSERT(w_col->type == GGML_TYPE_VQ2_S);
+    GGML_ASSERT(h->type     == GGML_TYPE_F32);
+    GGML_ASSERT(dst->type   == GGML_TYPE_F32);
+    GGML_ASSERT(ggml_is_contiguous(w_col));
+
+    const int64_t n_out    = w_col->ne[0];
+    const int64_t n_in     = w_col->ne[1];
+    const int64_t n_strips = n_out / QK_VQ2_S;
+    const float   tau      = ggml_get_op_params_f32(dst, 0);
+
+    const int ith = params->ith;
+    const int nth = params->nth;
+
+    const int64_t strips_per_thread = (n_strips + nth - 1) / nth;
+    const int64_t s0 = ith * strips_per_thread;
+    const int64_t s1 = MIN(s0 + strips_per_thread, n_strips);
+    if (s0 >= s1) {
+        return;
+    }
+
+    const block_vq2_s_col * W = (const block_vq2_s_col *)w_col->data;
+    const int64_t n_tok = h->ne[1] * h->ne[2] * h->ne[3];
+
+    for (int64_t t = 0; t < n_tok; ++t) {
+        const int64_t i3 = t / (h->ne[1] * h->ne[2]);
+        const int64_t i2 = (t - i3 * h->ne[1] * h->ne[2]) / h->ne[1];
+        const int64_t i1 = t - i3 * h->ne[1] * h->ne[2] - i2 * h->ne[1];
+
+        const float * h_ptr = (const float *)((const char *)h->data + i1 * h->nb[1] + i2 * h->nb[2] + i3 * h->nb[3]);
+        float       * y_ptr = (float *)      ((char *)dst->data     + i1 * dst->nb[1] + i2 * dst->nb[2] + i3 * dst->nb[3]);
+
+        vedic_sparse_axpy_vq2_s(n_out, n_in, W, h_ptr, tau, y_ptr, s0, s1);
+    }
+#else
+    GGML_UNUSED(params);
+    GGML_UNUSED(dst);
+    GGML_ABORT("GGML_OP_VEDIC_SPARSE_AXPY requires -DGGML_VEDIC=ON");
 #endif
 }

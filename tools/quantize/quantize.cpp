@@ -173,7 +173,13 @@ static void usage(const char * executable) {
     printf("  --vedic-no-ffn-down-rotate\n");
     printf("                                      keep ffn_down input unrotated for Vilokanam sparse FFN compatibility (ADR-003)\n");
     printf("  --vedic-seed N\n");
-    printf("                                      64-bit SplitMix64 seed for deterministic Vedic Rademacher sign flips\n\n");
+    printf("                                      64-bit SplitMix64 seed for deterministic Vedic Rademacher sign flips\n");
+    printf("  --vedic-preset NAME\n");
+    printf("                                      Vyashti-Samashtih laptop preset: laptop-8gb | laptop-16gb | ultra-2bit | ternary-native\n");
+    printf("  --vedic-sparse P\n");
+    printf("                                      Vilokanam FFN column-strip VQ2_S sparsity target in (0, 0.55] (enforces ADR-003)\n");
+    printf("  --vedic-sparse-file PATH\n");
+    printf("                                      load per-layer calibrated tau_l thresholds from llama-vedic-calibrate\n\n");
     printf("  --target-bpw n\n");
     printf("                                      target a bits per weight (bpw); must be a number between 0.0 and 16.0, 0 means the smallest possible model\n");
     printf("                                      advanced option to automatically select quantization types to achieve a total bits per weight (bpw) target\n\n");
@@ -653,6 +659,7 @@ int llama_quantize(int argc, char ** argv) {
 
     llama_model_quantize_params params = llama_model_quantize_default_params();
 
+    std::vector<float> vedic_sparse_taus;
     int arg_idx = 1;
     std::string imatrix_file;
     std::vector<std::string> included_weights;
@@ -758,6 +765,41 @@ int llama_quantize(int argc, char ** argv) {
                 usage(argv[0]);
             }
             params.vedic_seed = std::strtoull(argv[++arg_idx], nullptr, 0);
+        } else if (strcmp(argv[arg_idx], "--vedic-preset") == 0) {
+            if (arg_idx == argc-1) {
+                usage(argv[0]);
+            }
+            const char * pname = argv[++arg_idx];
+            if      (strcmp(pname, "laptop-8gb")     == 0) params.vedic_preset = LLAMA_VEDIC_PRESET_LAPTOP_8GB;
+            else if (strcmp(pname, "laptop-16gb")    == 0) params.vedic_preset = LLAMA_VEDIC_PRESET_LAPTOP_16GB;
+            else if (strcmp(pname, "ultra-2bit")     == 0) params.vedic_preset = LLAMA_VEDIC_PRESET_ULTRA_2BIT;
+            else if (strcmp(pname, "ternary-native") == 0) params.vedic_preset = LLAMA_VEDIC_PRESET_TERNARY_NATIVE;
+            else {
+                fprintf(stderr, "error: unknown --vedic-preset '%s' (expected laptop-8gb|laptop-16gb|ultra-2bit|ternary-native)\n", pname);
+                return 1;
+            }
+            params.vedic_rotate = true;
+        } else if (strcmp(argv[arg_idx], "--vedic-sparse") == 0) {
+            if (arg_idx == argc-1) {
+                usage(argv[0]);
+            }
+            params.vedic_sparse_target = std::strtof(argv[++arg_idx], nullptr);
+            params.vedic_rotate_ffn_down = false; // ADR-003
+        } else if (strcmp(argv[arg_idx], "--vedic-sparse-file") == 0) {
+            if (arg_idx == argc-1) {
+                usage(argv[0]);
+            }
+            std::ifstream tf(argv[++arg_idx]);
+            if (!tf) {
+                fprintf(stderr, "error: failed to open --vedic-sparse-file '%s'\n", argv[arg_idx]);
+                return 1;
+            }
+            float val = 0.0f;
+            while (tf >> val) vedic_sparse_taus.push_back(val);
+            params.vedic_sparse_thresholds = vedic_sparse_taus.data();
+            params.vedic_sparse_n_layers   = (int32_t)vedic_sparse_taus.size();
+            if (params.vedic_sparse_target <= 0.0f) params.vedic_sparse_target = 0.40f;
+            params.vedic_rotate_ffn_down = false; // ADR-003
         } else if (strcmp(argv[arg_idx], "--keep-split") == 0) {
             params.keep_split = true;
         } else if (strcmp(argv[arg_idx], "--max-buffer-size") == 0) {
