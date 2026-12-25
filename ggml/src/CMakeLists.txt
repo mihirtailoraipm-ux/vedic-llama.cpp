@@ -206,7 +206,9 @@ if (GGML_VEDIC)
     target_sources(ggml-base PRIVATE
         ../include/ggml-vedic.h
         ggml-vedic/vedic-math.c
-        ggml-vedic/vedic-quants.c)
+        ggml-vedic/vedic-quants.c
+        ggml-vedic/vedic-abft.c
+        ggml-vedic/vedic-sim.c)
     target_compile_definitions(ggml-base PUBLIC GGML_USE_VEDIC)
 endif()
 

@@ -1402,12 +1402,159 @@ static void ggml_compute_forward_mul_mat_scale(
     }
 }
 
+#ifdef GGML_USE_VEDIC
+static void ggml_compute_forward_mul_mat_vedic_sim(
+        const struct ggml_compute_params * params,
+              struct ggml_tensor         * dst,
+        enum vedic_mac_mode                mac_mode) {
+    const struct ggml_tensor * src0 = dst->src[0];
+    const struct ggml_tensor * src1 = dst->src[1];
+    GGML_TENSOR_BINARY_OP_LOCALS
+
+    const int ith = params->ith;
+    const int nth = params->nth;
+
+    const struct ggml_type_traits * traits0 = ggml_get_type_traits(src0->type);
+    const bool src0_is_f32 = (src0->type == GGML_TYPE_F32);
+    if (!src0_is_f32 && (!traits0 || !traits0->to_float)) {
+        return;
+    }
+
+    const int64_t r2 = ne12 / ne02;
+    const int64_t r3 = ne13 / ne03;
+    const int64_t total_out_rows = ne01 * ne12 * ne13;
+    const int64_t dr = (total_out_rows + nth - 1) / nth;
+    const int64_t r_start = dr * ith;
+    const int64_t r_end   = MIN(r_start + dr, total_out_rows);
+    if (r_start >= r_end) {
+        return;
+    }
+
+    float * w_row_f32 = src0_is_f32 ? NULL : (float *)malloc((size_t)ne00 * sizeof(float));
+    for (int64_t idx = r_start; idx < r_end; ++idx) {
+        const int64_t i13 = idx / (ne01 * ne12);
+        const int64_t rem = idx - i13 * ne01 * ne12;
+        const int64_t i12 = rem / ne01;
+        const int64_t i01 = rem - i12 * ne01;
+        const int64_t i02 = i12 / r2;
+        const int64_t i03 = i13 / r3;
+
+        const char * s0_ptr = (const char *)src0->data + i01 * nb01 + i02 * nb02 + i03 * nb03;
+        const float * w_ptr = src0_is_f32 ? (const float *)s0_ptr : w_row_f32;
+        if (!src0_is_f32) {
+            traits0->to_float(s0_ptr, w_row_f32, ne00);
+        }
+
+        for (int64_t i11 = 0; i11 < ne11; ++i11) {
+            const float * x_ptr = (const float *)((const char *)src1->data + i11 * nb11 + i12 * nb12 + i13 * nb13);
+            float * d_ptr = (float *)((char *)dst->data + i11 * nb1 + i12 * nb2 + i13 * nb3);
+            d_ptr[i01] = vedic_sim_dot_f32(w_ptr, x_ptr, ne00, mac_mode);
+        }
+    }
+    free(w_row_f32);
+}
+
+static void ggml_compute_forward_mul_mat_vedic_abft(
+        const struct ggml_compute_params * params,
+              struct ggml_tensor         * dst) {
+    vedic_runtime_config * vcfg = vedic_get_runtime_config();
+    if (vcfg->abft_mode == VEDIC_ABFT_OFF) {
+        return;
+    }
+    const struct ggml_tensor * src0 = dst->src[0];
+    const struct ggml_tensor * src1 = dst->src[1];
+    if (dst->type != GGML_TYPE_F32 || src1->type != GGML_TYPE_F32 ||
+        src0->ne[2] != 1 || src0->ne[3] != 1 || src1->ne[2] != 1 || src1->ne[3] != 1 ||
+        !ggml_is_contiguous(src0) || !ggml_is_contiguous(src1) || !ggml_is_contiguous(dst)) {
+        return;
+    }
+    const int64_t K = src0->ne[0];
+    const int64_t N = src0->ne[1];
+    const int64_t M = src1->ne[1];
+    if (M < 2 || N < 32 || K < 32) {
+        return;
+    }
+
+    ggml_barrier(params->threadpool);
+    if (params->ith != 0) {
+        ggml_barrier(params->threadpool);
+        return;
+    }
+
+    const struct ggml_type_traits * tr0 = ggml_get_type_traits(src0->type);
+    const bool is_f32 = (src0->type == GGML_TYPE_F32);
+    if (!is_f32 && (!tr0 || !tr0->to_float)) {
+        ggml_barrier(params->threadpool);
+        return;
+    }
+
+    float * W_buf = is_f32 ? NULL : (float *)malloc((size_t)(N * K) * sizeof(float));
+    const float * W_ptr = is_f32 ? (const float *)src0->data : W_buf;
+    if (!is_f32 && W_buf) {
+        for (int64_t r = 0; r < N; ++r) {
+            tr0->to_float((const char *)src0->data + r * src0->nb[1], W_buf + r * K, K);
+        }
+    }
+
+    if (W_ptr) {
+        double eps = 2e-2;
+        if (src0->type == GGML_TYPE_F32) eps = 1e-6;
+        else if (src0->type == GGML_TYPE_F16 || src0->type == GGML_TYPE_BF16) eps = 5e-3;
+
+        float * C = (float *)dst->data;
+        if (vcfg->abft_inject_prob > 0.0f) {
+            // Deterministic test fault injection for live E2E verification
+            const uint64_t seq = vcfg->abft_checks;
+            const float u = (float)((seq * UINT64_C(2654435761)) & 0xFFFFu) / 65536.0f;
+            if (vcfg->abft_inject_prob >= 1.0f || u < vcfg->abft_inject_prob) {
+                int64_t rr = (int64_t)(seq % (uint64_t)M);
+                int64_t cc = (int64_t)((seq * 7 + 3) % (uint64_t)N);
+                // Ensure magnitude >= 0.5 so flipping exponent bit 25 creates a genuine SDC above Higham bound
+                if (fabsf(C[rr * N + cc]) < 0.5f) {
+                    for (int64_t probe = 0; probe < M * N; ++probe) {
+                        const int64_t pr = (rr + probe / N) % M;
+                        const int64_t pc = (cc + probe) % N;
+                        if (fabsf(C[pr * N + pc]) >= 0.5f) { rr = pr; cc = pc; break; }
+                    }
+                }
+                vedic_abft_inject_sdc_f32(C, N, rr, cc, 25);
+            }
+        }
+
+        vedic_abft_result r = vedic_abft_verify_ggml_mul_mat_f32(
+            M, N, K, W_ptr, (const float *)src1->data, C, eps, vcfg->abft_mode);
+        vcfg->abft_checks += 1;
+        if (r.n_bad_cols > 0) {
+            vcfg->abft_detections += 1;
+            if (r.repaired_ok) {
+                vcfg->abft_repairs += 1;
+            }
+        }
+    }
+
+    free(W_buf);
+    ggml_barrier(params->threadpool);
+}
+#endif
+
 void ggml_compute_forward_mul_mat(
         const struct ggml_compute_params * params,
               struct ggml_tensor * dst) {
 
     const struct ggml_tensor * src0 = dst->src[0];
     const struct ggml_tensor * src1 = dst->src[1];
+
+#ifdef GGML_USE_VEDIC
+    const vedic_runtime_config * vcfg = vedic_get_runtime_config();
+    if (vcfg->mac_mode != VEDIC_MAC_EXACT && dst->type == GGML_TYPE_F32 && src1->type == GGML_TYPE_F32) {
+        ggml_compute_forward_mul_mat_vedic_sim(params, dst, vcfg->mac_mode);
+        ggml_compute_forward_mul_mat_scale(params, dst);
+        if (vcfg->abft_mode != VEDIC_ABFT_OFF) {
+            ggml_compute_forward_mul_mat_vedic_abft(params, dst);
+        }
+        return;
+    }
+#endif
 
     // the FWHT writes F32 only, a BF16 dst takes the general path
     const int32_t hint = ggml_get_op_params_i32(dst, 1);
@@ -1419,6 +1566,11 @@ void ggml_compute_forward_mul_mat(
     // If tiled is supported, it will execute the full op here and we return
     if (ggml_compute_forward_mul_mat_tiled(params, dst)) {
         ggml_compute_forward_mul_mat_scale(params, dst);
+#ifdef GGML_USE_VEDIC
+        if (vcfg->abft_mode != VEDIC_ABFT_OFF) {
+            ggml_compute_forward_mul_mat_vedic_abft(params, dst);
+        }
+#endif
         return;
     }
 
@@ -1635,6 +1787,11 @@ UseGgmlGemm2:;
     }
 
     ggml_compute_forward_mul_mat_scale(params, dst);
+#ifdef GGML_USE_VEDIC
+    if (vcfg->abft_mode != VEDIC_ABFT_OFF) {
+        ggml_compute_forward_mul_mat_vedic_abft(params, dst);
+    }
+#endif
 }
 
 // ggml_compute_forward_mul_mat_id

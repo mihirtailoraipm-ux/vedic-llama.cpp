@@ -1,0 +1,181 @@
+{
+  "system": {
+    "os": "Darwin",
+    "release": "27.2.0",
+    "arch": "arm64",
+    "python": "3.15.2",
+    "cpu": "Apple M4 Pro",
+    "cores": 12,
+    "ram_gib": 24.0,
+    "timestamp_utc": "2026-12-25 20:47:59 UTC"
+  },
+  "milestone": "all",
+  "summary": {
+    "passed": 11,
+    "total": 11
+  },
+  "metrics": {
+    "vq2_h_gemv_ms": "0.123",
+    "q4_k_gemv_ms": "0.125",
+    "metal_max_diff": "0.00e+00",
+    "abft_live_cos": "1.00000000",
+    "rtl_match_ratio": "26745/26745"
+  },
+  "results": [
+    {
+      "name": "m1:test-vedic-math",
+      "cmd": "/Users/mihir/vedicmaths/www.vedicmaths.org/vedicmaths_downloads/images/PDFs/VM_Journal/vedic-llama.cpp/build/bin/test-vedic-math",
+      "returncode": 0,
+      "passed": true,
+      "elapsed_s": 0.097,
+      "highlights": [
+        "[PASS] Block size selection across all LLM dimensions",
+        "[PASS] Deterministic SplitMix64 signs (pos=2068/4096, layer_diff=2032/4096)",
+        "[PASS] SIMD (NEON/AVX2) == Scalar reference across B=2..512 (max_diff < 1e-5)",
+        "[PASS] All 4 algebraic invariants verified across d=64..14336 (incl. 3072, 5120, 13824, 14336)",
+        "[PASS] Outlier peak/RMS ratio: 13.48x -> 2.99x (4.52x suppression)",
+        "ALL vedic-math TESTS PASSED!"
+      ]
+    },
+    {
+      "name": "m1:test-vedic-quants",
+      "cmd": "/Users/mihir/vedicmaths/www.vedicmaths.org/vedicmaths_downloads/images/PDFs/VM_Journal/vedic-llama.cpp/build/bin/test-vedic-quants",
+      "returncode": 0,
+      "passed": true,
+      "elapsed_s": 0.42,
+      "highlights": [
+        "[PASS] Struct sizes verified: KV_NQ4_H=68B (4.25 bpw), KV_NQ2_H=36B (2.25 bpw)",
+        "[PASS] Adversarial edge cases (zero & constant blocks)",
+        "[PASS] Factored Nikhilam dot-product exactness: KV_NQ4_H max_rel=9.16e-06, KV_NQ2_H max_rel=6.41e-06",
+        "[PASS] Milestone 2 struct sizes: VQ2_H=76B (2.375b), VQ3_H=108B (3.375b), VTQ1_5_H=56B (1.75b), VQ2_S=18B (2.25b)",
+        "[PASS] Bijection exact round-trips: VQ2_H=0.00e+00, VQ3_H=0.00e+00, VTQ1_5_H=0.00e+00",
+        "[PASS] Overflow-safe 16-entry int8 LUT bounds ([-124,+124]) & negation symmetry verified",
+        "[PASS] imatrix weighted VQ2_H: weighted MSE 387.7760 -> 35.7816 (10.84x lower!)",
+        "[PASS] 16-row 0-mul LUT-GEMV vs Q8_K Nikhilam SDOT SNR: VQ2_H=32.65 dB, VQ3_H=32.70 dB",
+        "[PASS] Vilokanam Sparse AXPY (1024x2048, 40.0% skipped): max_diff=3.81e-06 | 136 us -> 88 us (1.54x faster, 40.0% DRAM skipped!)",
+        "ALL vedic-quants TESTS PASSED!"
+      ]
+    },
+    {
+      "name": "m1:test-vedic-ggml-op",
+      "cmd": "/Users/mihir/vedicmaths/www.vedicmaths.org/vedicmaths_downloads/images/PDFs/VM_Journal/vedic-llama.cpp/build/bin/test-vedic-ggml-op",
+      "returncode": 0,
+      "passed": true,
+      "elapsed_s": 0.055,
+      "highlights": [
+        "[PASS] 4-thread GGML_OP_VEDIC_FWHT round-trip (3072x8): max_err=4.77e-07",
+        "[PASS] End-to-End GGML Graph Attention Q*K^T SNR:",
+        "[PASS] Native GPU (MTL0) == CPU GGML_OP_VEDIC_FWHT across B=16..512 (3D fwd+inv): max_diff=0.00e+00",
+        "ALL GGML OP & KV GRAPH TESTS PASSED!"
+      ]
+    },
+    {
+      "name": "m1:test-vedic-e2e-m1",
+      "cmd": "/Users/mihir/vedicmaths/www.vedicmaths.org/vedicmaths_downloads/images/PDFs/VM_Journal/vedic-llama.cpp/build/bin/test-vedic-e2e-m1",
+      "returncode": 0,
+      "passed": true,
+      "elapsed_s": 0.274,
+      "highlights": [
+        "[PASS] FP16 Identity Gate (untied, full rot):   max_diff=4.4814e-03, cos=0.99999910",
+        "[PASS] FP16 Identity Gate (untied, ADR-003 sp): max_diff=4.1494e-03, cos=0.99999918",
+        "[PASS] FP16 Identity Gate (untied, GPU ngl=99): max_diff=4.1618e-03, cos=0.99999906",
+        "[PASS] Rotated Model + KV_NQ4_H (untied):       max_diff=6.9778e-01, cos=0.97761387, mse=4.2882e-02",
+        "[PASS] Rotated Model + KV_NQ2_H (untied):       max_diff=2.1775e+00, cos=0.74347156, mse=4.7836e-01",
+        "[PASS] Stock   Model + KV_NQ4_H (untied):       max_diff=7.1889e-01, cos=0.97848585, mse=4.1221e-02",
+        "[PASS] FP16 Identity Gate (  tied, full rot):   max_diff=2.7164e-03, cos=0.99999935",
+        "[PASS] FP16 Identity Gate (  tied, ADR-003 sp): max_diff=3.2309e-03, cos=0.99999934",
+        "[PASS] FP16 Identity Gate (  tied, GPU ngl=99): max_diff=2.5497e-03, cos=0.99999945",
+        "[PASS] Rotated Model + KV_NQ4_H (  tied):       max_diff=4.7646e-01, cos=0.98501579, mse=2.9898e-02",
+        "[PASS] Rotated Model + KV_NQ2_H (  tied):       max_diff=1.6647e+00, cos=0.83118120, mse=3.2859e-01",
+        "[PASS] Stock   Model + KV_NQ4_H (  tied):       max_diff=5.5057e-01, cos=0.98564630, mse=2.8683e-02",
+        "ALL MILESTONE 1 E2E IDENTITY & KV GATES PASSED!"
+      ]
+    },
+    {
+      "name": "m2:test-vedic-e2e-m2",
+      "cmd": "/Users/mihir/vedicmaths/www.vedicmaths.org/vedicmaths_downloads/images/PDFs/VM_Journal/vedic-llama.cpp/build/bin/test-vedic-e2e-m2",
+      "returncode": 0,
+      "passed": true,
+      "elapsed_s": 0.562,
+      "highlights": [
+        "[PASS] Preset laptop-8gb    : 4.51 MiB (5.11x smaller than FP16, 1.51x smaller than Q4_K_M) | cos=0.828005",
+        "[PASS] Preset laptop-16gb   : 4.55 MiB (5.07x smaller than FP16, 1.49x smaller than Q4_K_M) | cos=0.852262",
+        "[PASS] Preset ultra-2bit    : 4.36 MiB (5.28x smaller than FP16, 1.56x smaller than Q4_K_M) | cos=0.757195",
+        "[PASS] Preset ternary-native: 2.64 MiB (8.74x smaller than FP16, 2.58x smaller than Q4_K_M) | cos=0.417157",
+        "[PASS] Vilokanam 40% Sparse Column-Strip VQ2_S E2E (tau[0]=0.0583..tau[5]=0.0560): cos=0.826326",
+        "[PASS] Lopanasthapanabhyam Self-Speculative Greedy Match: 48/48 (100%!) | drafted=48, accepted=35 (72.9%), steps=12",
+        "ALL MILESTONE 2 E2E GATES PASSED!"
+      ]
+    },
+    {
+      "name": "m3:test-vedic-abft",
+      "cmd": "/Users/mihir/vedicmaths/www.vedicmaths.org/vedicmaths_downloads/images/PDFs/VM_Journal/vedic-llama.cpp/build/bin/test-vedic-abft",
+      "returncode": 0,
+      "passed": true,
+      "elapsed_s": 0.355,
+      "highlights": [
+        "[PASS] Clean GEMM stress test: 0 / 1000 false positives (0.00%)",
+        "[PASS] SDC Fault Injection (1000 trials): detected=1000/1000 (100.0%), exact repair=1000/1000 (100.0%), worst post-repair err=3.81e-05",
+        "[PASS] GGML mul_mat layout ABFT repair at (17, 29): err=1.91e-06",
+        "ALL vedic-abft TESTS PASSED!"
+      ]
+    },
+    {
+      "name": "m3:test-vedic-sim",
+      "cmd": "/Users/mihir/vedicmaths/www.vedicmaths.org/vedicmaths_downloads/images/PDFs/VM_Journal/vedic-llama.cpp/build/bin/test-vedic-sim",
+      "returncode": 0,
+      "passed": true,
+      "elapsed_s": 0.014,
+      "highlights": [
+        "[PASS] Exhaustive 16,384 BF16 Significand Grid:",
+        "[PASS] RoPE Sweep [-4pi, +4pi] (10,001 angles):",
+        "[PASS] SFU Pade-(3,3) [-10,+10]: exp max_rel=1.68e-07 | sigmoid max_err=1.19e-07 | SiLU max_err=4.77e-07",
+        "ALL vedic-sim TESTS PASSED!"
+      ]
+    },
+    {
+      "name": "m3:test-vedic-e2e-m3",
+      "cmd": "/Users/mihir/vedicmaths/www.vedicmaths.org/vedicmaths_downloads/images/PDFs/VM_Journal/vedic-llama.cpp/build/bin/test-vedic-e2e-m3",
+      "returncode": 0,
+      "passed": true,
+      "elapsed_s": 0.127,
+      "highlights": [
+        "[PASS] Live ABFT In-Flight Repair (--abft=correct --abft-inject-sdc=1.0):",
+        "[PASS] Live Silicon MAC Emulation on Llama:",
+        "[PASS] Live Silicon RoPE Emulation on Llama:",
+        "[PASS] Live Silicon SFU Pade-(3,3) on Llama: max_diff=5.0068e-06, cos=1.00000000",
+        "ALL MILESTONE 3 E2E ABFT & SILICON EMULATION GATES PASSED!"
+      ]
+    },
+    {
+      "name": "m3:test-rtl-equivalence",
+      "cmd": "/opt/homebrew/opt/python@3.15/bin/python3.15 /Users/mihir/vedicmaths/www.vedicmaths.org/vedicmaths_downloads/images/PDFs/VM_Journal/vedic-llama.cpp/tests/test-rtl-equivalence.py",
+      "returncode": 0,
+      "passed": true,
+      "elapsed_s": 0.161,
+      "highlights": [
+        "[PASS] vedic_nikhilam3_bf16_mul: 26745/26745 (100.000%) BIT-FOR-BIT match vs libggml-base!",
+        "[PASS] vedic_duplex_squarer: exact on 256/256 (8-bit) + 10,000/10,000 (16-bit) + 24-bit! AND gates: 8b=28/64 (-56.2%), 16b=120/256 (-53.1%), 24b=276/576 (-52.1%)",
+        "[PASS] vedic_bijanka_checker (mod 15): 0/10,000 false positives, 10000/10,000 (100.0%) single-bit SDC detected!",
+        "[PASS] vedic_triple_rope (Q1.15 hardware): 4,096 phases vs libggml-base | max_err=7.45e-05, max_norm_err=1.48e-04",
+        "ALL MILESTONE 3 RTL EQUIVALENCE GATES PASSED!"
+      ]
+    },
+    {
+      "name": "upstream:test-quantize-fns",
+      "cmd": "/Users/mihir/vedicmaths/www.vedicmaths.org/vedicmaths_downloads/images/PDFs/VM_Journal/vedic-llama.cpp/build/bin/test-quantize-fns",
+      "returncode": 0,
+      "passed": true,
+      "elapsed_s": 14.089,
+      "highlights": []
+    },
+    {
+      "name": "upstream:test-gguf",
+      "cmd": "/Users/mihir/vedicmaths/www.vedicmaths.org/vedicmaths_downloads/images/PDFs/VM_Journal/vedic-llama.cpp/build/bin/test-gguf",
+      "returncode": 0,
+      "passed": true,
+      "elapsed_s": 0.089,
+      "highlights": []
+    }
+  ]
+}

@@ -8,6 +8,9 @@
 #include "json-schema-to-grammar.h"
 #include "json.h"
 #include "llama.h"
+#ifdef GGML_USE_VEDIC
+#include "ggml-vedic.h"
+#endif
 #include "log.h"
 #include "sampling.h"
 #include "speculative.h"
@@ -2530,6 +2533,62 @@ common_params_context common_params_parser_init(common_params & params, llama_ex
             params.no_host = true;
         }
     ).set_env("LLAMA_ARG_NO_HOST"));
+#ifdef GGML_USE_VEDIC
+    add_opt(common_arg(
+        {"--abft"}, "MODE",
+        "Vedic Gunitasamuccayah ABFT GEMM silent-error protection: off | detect | correct (default: off)",
+        [](common_params & /*params*/, const std::string & value) {
+            vedic_runtime_config * cfg = vedic_get_runtime_config();
+            if      (value == "off")     cfg->abft_mode = VEDIC_ABFT_OFF;
+            else if (value == "detect")  cfg->abft_mode = VEDIC_ABFT_DETECT;
+            else if (value == "correct") cfg->abft_mode = VEDIC_ABFT_CORRECT;
+            else throw std::invalid_argument("invalid --abft mode: " + value);
+        }
+    ));
+    add_opt(common_arg(
+        {"--abft-inject-sdc"}, "PROB",
+        "Vedic ABFT fault-injection test probability in [0, 1] per eligible GEMM (default: 0.0)",
+        [](common_params & /*params*/, const std::string & value) {
+            vedic_get_runtime_config()->abft_inject_prob = std::stof(value);
+        }
+    ));
+    add_opt(common_arg(
+        {"--vedic-mac"}, "MODE",
+        "Vedic custom-silicon MAC emulator: exact | lmul_bf16 | lmul_fp8 | nikhilam2_bf16 | nikhilam2_fp8 | nikhilam3_bf16 | nikhilam3_fp8 (default: exact)",
+        [](common_params & /*params*/, const std::string & value) {
+            vedic_runtime_config * cfg = vedic_get_runtime_config();
+            if      (value == "exact")          cfg->mac_mode = VEDIC_MAC_EXACT;
+            else if (value == "lmul_bf16")      cfg->mac_mode = VEDIC_MAC_LMUL_BF16;
+            else if (value == "lmul_fp8")       cfg->mac_mode = VEDIC_MAC_LMUL_FP8;
+            else if (value == "nikhilam2_bf16") cfg->mac_mode = VEDIC_MAC_NIKHILAM2_BF16;
+            else if (value == "nikhilam2_fp8")  cfg->mac_mode = VEDIC_MAC_NIKHILAM2_FP8;
+            else if (value == "nikhilam3_bf16") cfg->mac_mode = VEDIC_MAC_NIKHILAM3_BF16;
+            else if (value == "nikhilam3_fp8")  cfg->mac_mode = VEDIC_MAC_NIKHILAM3_FP8;
+            else throw std::invalid_argument("invalid --vedic-mac mode: " + value);
+        }
+    ));
+    add_opt(common_arg(
+        {"--vedic-rope"}, "MODE",
+        "Vedic custom-silicon RoPE emulator: exact | bhaskara | triple (default: exact)",
+        [](common_params & /*params*/, const std::string & value) {
+            vedic_runtime_config * cfg = vedic_get_runtime_config();
+            if      (value == "exact")    cfg->rope_mode = VEDIC_ROPE_EXACT;
+            else if (value == "bhaskara") cfg->rope_mode = VEDIC_ROPE_BHASKARA;
+            else if (value == "triple")   cfg->rope_mode = VEDIC_ROPE_TRIPLE;
+            else throw std::invalid_argument("invalid --vedic-rope mode: " + value);
+        }
+    ));
+    add_opt(common_arg(
+        {"--vedic-sfu"}, "MODE",
+        "Vedic custom-silicon SFU (Softmax/SiLU) emulator: exact | pade (default: exact)",
+        [](common_params & /*params*/, const std::string & value) {
+            vedic_runtime_config * cfg = vedic_get_runtime_config();
+            if      (value == "exact") cfg->sfu_mode = VEDIC_SFU_EXACT;
+            else if (value == "pade")  cfg->sfu_mode = VEDIC_SFU_PADE;
+            else throw std::invalid_argument("invalid --vedic-sfu mode: " + value);
+        }
+    ));
+#endif
     add_opt(common_arg(
         {"-ctk", "--cache-type-k"}, "TYPE",
         string_format(

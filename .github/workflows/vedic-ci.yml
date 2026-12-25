@@ -1,0 +1,131 @@
+name: Vedic-llama.cpp 3-OS CI & RTL Gate
+
+on:
+  push:
+    branches: [ "vedic/main", "main" ]
+  pull_request:
+    branches: [ "vedic/main", "main" ]
+  workflow_dispatch:
+
+concurrency:
+  group: vedic-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-and-test:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Ubuntu x86-64 (AVX2 + FMA)
+            os: ubuntu-latest
+            cmake_args: "-DGGML_VEDIC=ON -DGGML_AVX2=ON -DGGML_FMA=ON -DGGML_NATIVE=OFF -DLLAMA_BUILD_TESTS=ON -DLLAMA_BUILD_TOOLS=ON"
+          - name: macOS ARM64 (Apple Silicon NEON + Metal)
+            os: macos-14
+            cmake_args: "-DGGML_VEDIC=ON -DGGML_METAL=ON -DLLAMA_BUILD_TESTS=ON -DLLAMA_BUILD_TOOLS=ON"
+          - name: Windows x86-64 (MSVC)
+            os: windows-latest
+            cmake_args: "-DGGML_VEDIC=ON -DLLAMA_BUILD_TESTS=ON -DLLAMA_BUILD_TOOLS=ON"
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Configure CMake
+        shell: bash
+        run: |
+          cmake -B build -DCMAKE_BUILD_TYPE=Release ${{ matrix.cmake_args }}
+
+      - name: Build Vedic & Core Targets
+        shell: bash
+        run: |
+          cmake --build build --config Release --parallel --target \
+            test-vedic-math \
+            test-vedic-quants \
+            test-vedic-ggml-op \
+            test-vedic-e2e-m1 \
+            test-vedic-e2e-m2 \
+            test-vedic-abft \
+            test-vedic-sim \
+            test-vedic-e2e-m3 \
+            test-quantize-fns \
+            test-gguf \
+            llama-quantize \
+            llama-vedic-calibrate \
+            llama-perplexity \
+            llama-bench
+
+      - name: Run Vedic + Upstream CTest Gate
+        shell: bash
+        run: |
+          ctest --test-dir build -C Release --output-on-failure -R "^(test-vedic-|test-quantize-fns$|test-gguf$)"
+
+      - name: Run SystemVerilog RTL Bit-Equivalence Suite
+        shell: bash
+        run: |
+          python3 tests/test-rtl-equivalence.py
+
+      - name: Verify Vedic CLI Flags
+        shell: bash
+        run: |
+          if [ -x build/bin/llama-quantize ]; then
+            ./build/bin/llama-quantize --help | grep -E "vedic-rotate|vedic-preset|vedic-sparse"
+            ./build/bin/llama-perplexity --help | grep -E "abft|vedic-mac|vedic-rope|vedic-sfu"
+          else
+            ./build/bin/Release/llama-quantize.exe --help | grep -E "vedic-rotate|vedic-preset|vedic-sparse"
+            ./build/bin/Release/llama-perplexity.exe --help | grep -E "abft|vedic-mac|vedic-rope|vedic-sfu"
+          fi
+
+  asan-ubsan-gate:
+    name: Ubuntu ASan + UBSan Memory-Safety Gate
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Configure ASan + UBSan Build
+        run: |
+          cmake -B build-san -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+            -DGGML_VEDIC=ON -DGGML_NATIVE=OFF -DLLAMA_BUILD_TESTS=ON \
+            -DCMAKE_C_FLAGS="-fsanitize=address,undefined -fno-omit-frame-pointer" \
+            -DCMAKE_CXX_FLAGS="-fsanitize=address,undefined -fno-omit-frame-pointer" \
+            -DCMAKE_EXE_LINKER_FLAGS="-fsanitize=address,undefined" \
+            -DCMAKE_SHARED_LINKER_FLAGS="-fsanitize=address,undefined"
+
+      - name: Build & Run Sanitizer Tests
+        run: |
+          cmake --build build-san --parallel --target \
+            test-vedic-math test-vedic-quants test-vedic-abft test-vedic-sim
+          ctest --test-dir build-san --output-on-failure -R "^test-vedic-(math|quants|abft|sim)$"
+
+  rtl-verilator-yosys:
+    name: SystemVerilog RTL Lint, Verilator & Yosys Synthesis
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Verilator & Yosys
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq verilator yosys
+
+      - name: Lint & Simulate SystemVerilog RTL (Verilator)
+        run: |
+          verilator --lint-only -Wall tools/vedic-rtl-gen/*.sv
+          verilator --binary --timing -Wall \
+            tools/vedic-rtl-gen/vedic_nikhilam3_mac.sv \
+            tools/vedic-rtl-gen/vedic_duplex_squarer.sv \
+            tools/vedic-rtl-gen/vedic_triple_rope.sv \
+            tools/vedic-rtl-gen/vedic_bijanka_checker.sv \
+            tools/vedic-rtl-gen/tb_vedic_nikhilam3_mac.sv \
+            --top-module tb_vedic_nikhilam3_mac -o Vvedic_tb
+          ./obj_dir/Vvedic_tb
+
+      - name: Yosys Gate-Count Synthesis Report
+        run: |
+          yosys -q -p "read_verilog -sv tools/vedic-rtl-gen/vedic_nikhilam3_mac.sv; synth -top vedic_nikhilam3_bf16_mul; stat"
+          yosys -q -p "read_verilog -sv tools/vedic-rtl-gen/vedic_duplex_squarer.sv; chparam -set WIDTH 8 vedic_duplex_squarer; synth -top vedic_duplex_squarer; stat"
+          yosys -q -p "read_verilog -sv tools/vedic-rtl-gen/vedic_bijanka_checker.sv; synth -top vedic_bijanka_checker; stat"

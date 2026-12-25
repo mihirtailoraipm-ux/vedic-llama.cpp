@@ -267,6 +267,108 @@ GGML_API int64_t vedic_sparse_axpy_vq2_s(
         int64_t                 strip_start,
         int64_t                 strip_end);
 
+// ---------------------------------------------------------------------------
+// Stage 3A: Gunitasamuccayah ABFT Checksum & Higham Error-Bound API (vedic-abft.c)
+// ---------------------------------------------------------------------------
+
+enum vedic_abft_mode {
+    VEDIC_ABFT_OFF     = 0,
+    VEDIC_ABFT_DETECT  = 1, // Detect corrupted GEMM column(s) & report anomaly
+    VEDIC_ABFT_CORRECT = 2, // Detect, localize (i*, j*) via row checksum, and repair in-flight!
+};
+
+typedef struct {
+    int32_t n_bad_cols;       // number of columns exceeding Higham bound before repair
+    int32_t repaired_row;     // localized row i* (-1 if not single-error repaired)
+    int32_t repaired_col;     // localized col j* (-1 if not single-error repaired)
+    bool    repaired_ok;      // true iff single-error repair restored residual below bound
+    double  max_residual;     // max |c_hat[j] - c[j]| observed
+    double  max_bound;        // Higham tolerance bound at worst column
+} vedic_abft_result;
+
+// Verify (and optionally repair in-flight) row-major GEMM C[M x N] = A[M x K] * B[K x N].
+// dtype_eps: compute epsilon (FP32: 1e-6, FP16/BF16: 5e-3, Q4/VQ2: 2e-2).
+GGML_API vedic_abft_result vedic_abft_verify_gemm_f32(
+        int64_t              M,
+        int64_t              N,
+        int64_t              K,
+        const float        * A,
+        const float        * B,
+        float              * C,
+        double               dtype_eps,
+        enum vedic_abft_mode mode);
+
+// Verify (and optionally repair) GGML mul_mat layout:
+//   W_T[N x K] (src0 rows), X[M x K] (src1 rows), C[M x N] (dst rows, C[m, n] = dot(W_T[n], X[m]))
+GGML_API vedic_abft_result vedic_abft_verify_ggml_mul_mat_f32(
+        int64_t              M,
+        int64_t              N,
+        int64_t              K,
+        const float        * W_T,
+        const float        * X,
+        float              * C,
+        double               dtype_eps,
+        enum vedic_abft_mode mode);
+
+// Deterministic single-bit SDC fault injector for testing: flips bit `bit_pos` (e.g. 23..29) at C[row*N + col].
+GGML_API void vedic_abft_inject_sdc_f32(float * C, int64_t N, int64_t row, int64_t col, int bit_pos);
+
+// ---------------------------------------------------------------------------
+// Stage 3A: Bit-Exact Custom-Silicon Emulators (vedic-sim.c)
+// ---------------------------------------------------------------------------
+
+enum vedic_mac_mode {
+    VEDIC_MAC_EXACT          = 0,
+    VEDIC_MAC_LMUL_BF16      = 1, // Luo & Sun (2024) offset bit-add BF16 baseline
+    VEDIC_MAC_LMUL_FP8       = 2, // Luo & Sun (2024) offset bit-add FP8 E4M3 baseline
+    VEDIC_MAC_NIKHILAM2_BF16 = 3, // Two-Anchor Binary Nikhilam {1, 2} BF16 (0-mul)
+    VEDIC_MAC_NIKHILAM2_FP8  = 4, // Two-Anchor Binary Nikhilam {1, 2} FP8 E4M3 (0-mul)
+    VEDIC_MAC_NIKHILAM3_BF16 = 5, // Three-Anchor Binary Nikhilam {1, 1.5, 2} BF16 (0-mul)
+    VEDIC_MAC_NIKHILAM3_FP8  = 6, // Three-Anchor Binary Nikhilam {1, 1.5, 2} FP8 E4M3 (0-mul)
+};
+
+enum vedic_rope_mode {
+    VEDIC_ROPE_EXACT    = 0,
+    VEDIC_ROPE_BHASKARA = 1, // 7th-century Bhaskara I rational cosine/sine
+    VEDIC_ROPE_TRIPLE   = 2, // 16-anchor Pythagorean-Triple + exact-norm Weierstrass micro-rotation
+};
+
+enum vedic_sfu_mode {
+    VEDIC_SFU_EXACT = 0,
+    VEDIC_SFU_PADE  = 1, // Degree-(3,3) continued-fraction Pade approximant for exp/sigmoid/SiLU
+};
+
+// Scalar & vector custom-silicon multiply / dot-product emulators
+GGML_API float vedic_sim_mul_f32(float a, float b, enum vedic_mac_mode mode);
+GGML_API float vedic_sim_dot_f32(const float * a, const float * b, int64_t n, enum vedic_mac_mode mode);
+
+// Exact-bit BF16 Three-Anchor Nikhilam product (bit-identical to tools/vedic-rtl-gen/vedic_nikhilam3_mac.sv!)
+GGML_API float vedic_sim_nikhilam3_bf16_bits(uint16_t a_bf16, uint16_t b_bf16);
+GGML_API uint16_t vedic_f32_to_bf16_rne(float x);
+
+// Custom-silicon RoPE (cos, sin) emulators
+GGML_API void vedic_sim_rope_sincos(float theta, enum vedic_rope_mode mode, float * cos_out, float * sin_out);
+
+// Custom-silicon SFU emulators (exp, sigmoid, SiLU)
+GGML_API float vedic_sim_exp_f32    (float x, enum vedic_sfu_mode mode);
+GGML_API float vedic_sim_sigmoid_f32(float x, enum vedic_sfu_mode mode);
+GGML_API float vedic_sim_silu_f32   (float x, enum vedic_sfu_mode mode);
+
+// Global zero-overhead runtime config for Milestone 3 flags (--abft, --vedic-mac, --vedic-rope, --vedic-sfu)
+typedef struct {
+    enum vedic_abft_mode abft_mode;
+    float                abft_inject_prob; // 0.0 = off; >0 = fault injection probability per eligible GEMM
+    enum vedic_mac_mode  mac_mode;
+    enum vedic_rope_mode rope_mode;
+    enum vedic_sfu_mode  sfu_mode;
+    uint64_t             abft_checks;      // telemetry counters
+    uint64_t             abft_detections;
+    uint64_t             abft_repairs;
+} vedic_runtime_config;
+
+GGML_API vedic_runtime_config * vedic_get_runtime_config(void);
+GGML_API void                   vedic_reset_runtime_config(void);
+
 #ifdef __cplusplus
 }
 #endif

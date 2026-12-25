@@ -3470,7 +3470,18 @@ static void ggml_compute_forward_swiglu_f32(
             src1_p += swapped ? 0 : nc;
         }
 
+#ifdef GGML_USE_VEDIC
+        if (vedic_get_runtime_config()->sfu_mode == VEDIC_SFU_PADE) {
+            float * dp = (float *) ((char *) dst->data + i1*(dst->nb[1]));
+            for (int i = 0; i < nc; ++i) {
+                dp[i] = vedic_sim_silu_f32(src0_p[i], VEDIC_SFU_PADE) * src1_p[i];
+            }
+        } else {
+            ggml_vec_swiglu_f32(nc, (float *) ((char *) dst->data + i1*(dst->nb[1])), src0_p, src1_p);
+        }
+#else
         ggml_vec_swiglu_f32(nc, (float *) ((char *) dst->data + i1*(dst->nb[1])), src0_p, src1_p);
+#endif
 
 #ifndef NDEBUG
         for (int k = 0; k < nc; k++) {
@@ -6137,7 +6148,20 @@ static void ggml_compute_forward_soft_max_f32(
                 }
 
                 // y == x is safe: each output only depends on the scalar max
+#ifdef GGML_USE_VEDIC
+                ggml_float sum = 0.0;
+                if (vedic_get_runtime_config()->sfu_mode == VEDIC_SFU_PADE) {
+                    for (int i = 0; i < ne00; ++i) {
+                        const float v = vedic_sim_exp_f32(dp[i] - max, VEDIC_SFU_PADE);
+                        dp[i] = v;
+                        sum += (ggml_float)v;
+                    }
+                } else {
+                    sum = ggml_vec_soft_max_f32(ne00, dp, dp, max);
+                }
+#else
                 ggml_float sum = ggml_vec_soft_max_f32(ne00, dp, dp, max);
+#endif
                 assert(sum > 0.0);
 
                 if (sk) {
@@ -6449,6 +6473,16 @@ static void rope_yarn(
         // Get n-d magnitude scaling corrected for interpolation
         mscale *= 1.0f + 0.1f * logf(1.0f / freq_scale);
     }
+#ifdef GGML_USE_VEDIC
+    const enum vedic_rope_mode rmode = vedic_get_runtime_config()->rope_mode;
+    if (rmode != VEDIC_ROPE_EXACT) {
+        float c = 0.0f, s = 0.0f;
+        vedic_sim_rope_sincos(theta, rmode, &c, &s);
+        *cos_theta = c * mscale;
+        *sin_theta = s * mscale;
+        return;
+    }
+#endif
     *cos_theta = cosf(theta) * mscale;
     *sin_theta = sinf(theta) * mscale;
 }
