@@ -168,6 +168,12 @@ static void usage(const char * executable) {
     printf("  --max-buffer-size MiB\n");
     printf("                                      max amount of tensor rows kept in memory while quantizing one tensor (default: 8192)\n");
     printf("                                      lower it to quantize models with very large tensors on a machine with little RAM\n\n");
+    printf("  --vedic-rotate\n");
+    printf("                                      apply offline Vedic Hadamard rotation + RMSNorm gamma fusion (ADR-001..003)\n");
+    printf("  --vedic-no-ffn-down-rotate\n");
+    printf("                                      keep ffn_down input unrotated for Vilokanam sparse FFN compatibility (ADR-003)\n");
+    printf("  --vedic-seed N\n");
+    printf("                                      64-bit SplitMix64 seed for deterministic Vedic Rademacher sign flips\n\n");
     printf("  --target-bpw n\n");
     printf("                                      target a bits per weight (bpw); must be a number between 0.0 and 16.0, 0 means the smallest possible model\n");
     printf("                                      advanced option to automatically select quantization types to achieve a total bits per weight (bpw) target\n\n");
@@ -743,6 +749,15 @@ int llama_quantize(int argc, char ** argv) {
             } else {
                 usage(argv[0]);
             }
+        } else if (strcmp(argv[arg_idx], "--vedic-rotate") == 0) {
+            params.vedic_rotate = true;
+        } else if (strcmp(argv[arg_idx], "--vedic-no-ffn-down-rotate") == 0) {
+            params.vedic_rotate_ffn_down = false;
+        } else if (strcmp(argv[arg_idx], "--vedic-seed") == 0) {
+            if (arg_idx == argc-1) {
+                usage(argv[0]);
+            }
+            params.vedic_seed = std::strtoull(argv[++arg_idx], nullptr, 0);
         } else if (strcmp(argv[arg_idx], "--keep-split") == 0) {
             params.keep_split = true;
         } else if (strcmp(argv[arg_idx], "--max-buffer-size") == 0) {

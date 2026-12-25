@@ -559,6 +559,8 @@ static bool ggml_backend_cpu_device_supports_op(ggml_backend_dev_t dev, const st
         case GGML_OP_SILU_BACK:
         case GGML_OP_SIGMOID_BACK:
             return (src0->type == GGML_TYPE_F32 || src0->type == GGML_TYPE_F16) && src1->type == src0->type;
+        case GGML_OP_VEDIC_FWHT:
+            return (src0->type == GGML_TYPE_F32 || src0->type == GGML_TYPE_F16) && op->type == src0->type;
         case GGML_OP_POOL_1D:
         case GGML_OP_POOL_2D:
             return src0->type == GGML_TYPE_F32 || src0->type == GGML_TYPE_F16;

@@ -202,6 +202,14 @@ add_library(ggml-base
             ggml-quants.h
             gguf.cpp)
 
+if (GGML_VEDIC)
+    target_sources(ggml-base PRIVATE
+        ../include/ggml-vedic.h
+        ggml-vedic/vedic-math.c
+        ggml-vedic/vedic-quants.c)
+    target_compile_definitions(ggml-base PUBLIC GGML_USE_VEDIC)
+endif()
+
 set_target_properties(ggml-base PROPERTIES
     VERSION ${GGML_VERSION}
     SOVERSION ${GGML_VERSION_MAJOR}

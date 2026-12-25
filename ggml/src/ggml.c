@@ -10,6 +10,9 @@
 
 // FIXME: required here for quantization functions
 #include "ggml-quants.h"
+#ifdef GGML_USE_VEDIC
+#include "ggml-vedic.h"
+#endif
 
 #ifdef GGML_USE_CPU_HBM
 #include <hbwmalloc.h>
@@ -950,6 +953,24 @@ static const struct ggml_type_traits type_traits[GGML_TYPE_COUNT] = {
         .to_float                 = (ggml_to_float_t) dequantize_row_ptq1_0,
         .from_float_ref           = (ggml_from_float_t) quantize_row_ptq1_0_ref,
     },
+#ifdef GGML_USE_VEDIC
+    [GGML_TYPE_KV_NQ4_H] = {
+        .type_name                = "kv_nq4_h",
+        .blck_size                = QK_KV_NQ4_H,
+        .type_size                = sizeof(block_kv_nq4_h),
+        .is_quantized             = true,
+        .to_float                 = (ggml_to_float_t) dequantize_row_kv_nq4_h,
+        .from_float_ref           = (ggml_from_float_t) quantize_row_kv_nq4_h_ref,
+    },
+    [GGML_TYPE_KV_NQ2_H] = {
+        .type_name                = "kv_nq2_h",
+        .blck_size                = QK_KV_NQ2_H,
+        .type_size                = sizeof(block_kv_nq2_h),
+        .is_quantized             = true,
+        .to_float                 = (ggml_to_float_t) dequantize_row_kv_nq2_h,
+        .from_float_ref           = (ggml_from_float_t) quantize_row_kv_nq2_h_ref,
+    },
+#endif
     [36] = { // GGML_TYPE_IQ4_NL_4_4
         .type_name                = "TYPE_IQ4_NL_4_4 REMOVED, use IQ4_NL with runtime repacking",
         .blck_size                = 0,
@@ -1128,9 +1149,11 @@ static const char * GGML_OP_NAME[GGML_OP_COUNT] = {
     "SLEEP",
 
     "SIGMOID_BACK",
+
+    "VEDIC_FWHT",
 };
 
-static_assert(GGML_OP_COUNT == 101, "GGML_OP_COUNT != 101");
+static_assert(GGML_OP_COUNT == 102, "GGML_OP_COUNT != 102");
 
 static const char * GGML_OP_SYMBOL[GGML_OP_COUNT] = {
     "none",
@@ -1245,9 +1268,11 @@ static const char * GGML_OP_SYMBOL[GGML_OP_COUNT] = {
     "sleep(x)",
 
     "sigmoid_back(x)",
+
+    "vedic_fwht(x)",
 };
 
-static_assert(GGML_OP_COUNT == 101, "GGML_OP_COUNT != 101");
+static_assert(GGML_OP_COUNT == 102, "GGML_OP_COUNT != 102");
 
 static_assert(GGML_OP_POOL_COUNT == 2, "GGML_OP_POOL_COUNT != 2");
 
@@ -6444,6 +6469,32 @@ struct ggml_tensor * ggml_sleep(
     return result;
 }
 
+struct ggml_tensor * ggml_vedic_fwht(
+        struct ggml_context * ctx,
+        struct ggml_tensor  * a,
+        int32_t               block_size,
+        uint64_t              seed,
+        int32_t               layer_id,
+        int32_t               tag,
+        bool                  inverse) {
+    GGML_ASSERT(a != NULL);
+    GGML_ASSERT(a->type == GGML_TYPE_F32 || a->type == GGML_TYPE_F16);
+    GGML_ASSERT(block_size > 0 && (a->ne[0] % block_size) == 0);
+
+    struct ggml_tensor * result = ggml_dup_tensor(ctx, a);
+    ggml_set_op_params_i32(result, 0, block_size);
+    ggml_set_op_params_i32(result, 1, (int32_t)(seed & UINT32_C(0xFFFFFFFF)));
+    ggml_set_op_params_i32(result, 2, (int32_t)(seed >> 32));
+    ggml_set_op_params_i32(result, 3, layer_id);
+    ggml_set_op_params_i32(result, 4, tag);
+    ggml_set_op_params_i32(result, 5, inverse ? 1 : 0);
+
+    result->op     = GGML_OP_VEDIC_FWHT;
+    result->src[0] = a;
+
+    return result;
+}
+
 // ggml_cross_entropy_loss
 
 struct ggml_tensor * ggml_cross_entropy_loss(
@@ -8399,6 +8450,10 @@ size_t ggml_quantize_chunk(
         case GGML_TYPE_TQ1_0:   result = quantize_tq1_0  (src + start, (char *) dst + start_row * row_size, nrows, n_per_row, imatrix); break;
         case GGML_TYPE_TQ2_0:   result = quantize_tq2_0  (src + start, (char *) dst + start_row * row_size, nrows, n_per_row, imatrix); break;
         case GGML_TYPE_PTQ1_0:  result = quantize_ptq1_0 (src + start, (char *) dst + start_row * row_size, nrows, n_per_row, imatrix); break;
+#ifdef GGML_USE_VEDIC
+        case GGML_TYPE_KV_NQ4_H: result = quantize_kv_nq4_h(src + start, (char *) dst + start_row * row_size, nrows, n_per_row, imatrix); break;
+        case GGML_TYPE_KV_NQ2_H: result = quantize_kv_nq2_h(src + start, (char *) dst + start_row * row_size, nrows, n_per_row, imatrix); break;
+#endif
         case GGML_TYPE_IQ2_XXS: result = quantize_iq2_xxs(src + start, (char *) dst + start_row * row_size, nrows, n_per_row, imatrix); break;
         case GGML_TYPE_IQ2_XS:  result = quantize_iq2_xs (src + start, (char *) dst + start_row * row_size, nrows, n_per_row, imatrix); break;
         case GGML_TYPE_IQ3_XXS: result = quantize_iq3_xxs(src + start, (char *) dst + start_row * row_size, nrows, n_per_row, imatrix); break;

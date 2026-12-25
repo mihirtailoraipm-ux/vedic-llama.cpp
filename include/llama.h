@@ -487,6 +487,9 @@ extern "C" {
         ggml_abort_callback abort_callback;                         // callback to abort quantization
         void * abort_callback_data;                                 // pointer to user data for abort_callback
         const struct llama_model_probe_data * dkl_probes;           // pointer to delta-KL
+        bool vedic_rotate;                                          // vedic: offline Hadamard residual + V->W_O rotation
+        bool vedic_rotate_ffn_down;                                 // vedic: also rotate dense ffn_down input (ADR-003)
+        uint64_t vedic_seed;                                        // vedic: SplitMix64 seed (0 = default)
     } llama_model_quantize_params;
 
     typedef struct llama_logit_bias {

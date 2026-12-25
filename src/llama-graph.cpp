@@ -16,6 +16,9 @@
 #include "llama-memory-hybrid.h"
 #include "llama-memory-hybrid-iswa.h"
 #include "llama-memory-recurrent.h"
+#ifdef GGML_USE_VEDIC
+#include "ggml-vedic.h"
+#endif
 
 #include <cassert>
 #include <cmath>
@@ -2049,6 +2052,13 @@ ggml_tensor * llm_graph_context::build_norm(
          ggml_tensor * mb,
        llm_norm_type   type,
                  int   il) const {
+#ifdef GGML_USE_VEDIC
+    const bool vedic_tied_out_norm =
+        hparams.vedic.hadamard_enabled && hparams.vedic.tied_output && il == -1 && type == LLM_NORM_RMS && mw != nullptr;
+    if (vedic_tied_out_norm) {
+        cur = ggml_vedic_fwht(ctx0, cur, (int32_t)hparams.vedic.block_size, hparams.vedic.seed, 0, VEDIC_SIGN_TAG_RESIDUAL, true);
+    }
+#endif
     switch (type) {
         case LLM_NORM:       cur = ggml_norm    (ctx0, cur, hparams.f_norm_eps);     break;
         case LLM_NORM_RMS:   cur = ggml_rms_norm(ctx0, cur, hparams.f_norm_rms_eps); break;
@@ -2074,6 +2084,12 @@ ggml_tensor * llm_graph_context::build_norm(
     if (mb) {
         cur = ggml_add(ctx0, cur, mb);
     }
+
+#ifdef GGML_USE_VEDIC
+    if (vedic_tied_out_norm) {
+        cur = ggml_vedic_fwht(ctx0, cur, (int32_t)hparams.vedic.block_size, hparams.vedic.seed, 0, VEDIC_SIGN_TAG_RESIDUAL, false);
+    }
+#endif
 
     return cur;
 }
@@ -2377,6 +2393,12 @@ ggml_tensor * llm_graph_context::build_ffn(
     }
 
     if (down) {
+#ifdef GGML_USE_VEDIC
+        if (hparams.vedic.hadamard_enabled && hparams.vedic.ffn_down_rotated && il >= 0) {
+            const int32_t b_ff = vedic_select_block_size((int32_t)cur->ne[0]);
+            cur = ggml_vedic_fwht(ctx0, cur, b_ff, hparams.vedic.seed, il, VEDIC_SIGN_TAG_FFN_DOWN, false);
+        }
+#endif
         cur = build_lora_mm(down, cur);
     }
 
@@ -3703,6 +3725,25 @@ ggml_tensor * llm_graph_context::build_attn(
 
     const auto * mctx_cur = inp->mctx;
 
+#ifdef GGML_USE_VEDIC
+    const ggml_type kv_type_k = (!cparams.training && mctx_cur) ? mctx_cur->get_k(ctx0, il)->type : GGML_TYPE_F16;
+    const ggml_type kv_type_v = (!cparams.training && mctx_cur) ? mctx_cur->get_v(ctx0, il)->type : GGML_TYPE_F16;
+    const bool k_is_vedic_kv  = (kv_type_k == GGML_TYPE_KV_NQ4_H || kv_type_k == GGML_TYPE_KV_NQ2_H);
+    const bool v_is_vedic_kv  = (kv_type_v == GGML_TYPE_KV_NQ4_H || kv_type_v == GGML_TYPE_KV_NQ2_H);
+    const uint64_t vedic_seed = hparams.vedic.hadamard_enabled ? hparams.vedic.seed : VEDIC_DEFAULT_SEED;
+    const bool vedic_rot_qk   = !inp->self_k_rot[il] && (hparams.vedic.hadamard_enabled || k_is_vedic_kv) && vedic_is_valid_block_size((int32_t)q_cur->ne[0]);
+    const bool vedic_rot_v    = !inp->self_v_rot[il] && (hparams.vedic.hadamard_enabled || v_is_vedic_kv) && vedic_is_valid_block_size((int32_t)v_cur->ne[0]);
+    const int32_t vedic_dv    = (int32_t)v_cur->ne[0];
+
+    if (vedic_rot_qk) {
+        q_cur = ggml_vedic_fwht(ctx0, q_cur, (int32_t)q_cur->ne[0], vedic_seed, il, VEDIC_SIGN_TAG_ATTN_K, false);
+        k_cur = ggml_vedic_fwht(ctx0, k_cur, (int32_t)k_cur->ne[0], vedic_seed, il, VEDIC_SIGN_TAG_ATTN_K, false);
+    }
+    if (vedic_rot_v) {
+        v_cur = ggml_vedic_fwht(ctx0, v_cur, vedic_dv, vedic_seed, il, VEDIC_SIGN_TAG_ATTN_V, false);
+    }
+#endif
+
     build_attn_scale_kv_inputs(ctx0, mctx_cur, k_cur, v_cur, il);
 
     // these nodes are added to the graph together so that they are not reordered
@@ -3766,6 +3807,16 @@ ggml_tensor * llm_graph_context::build_attn(
     if (inp->self_v_rot[il]) {
         cur = llama_mul_mat_hadamard(ctx0, cur, inp->self_v_rot[il]);
     }
+#ifdef GGML_USE_VEDIC
+    else if (vedic_rot_v && !hparams.vedic.hadamard_enabled) {
+        // Stock unrotated model using -ctv kv_nq4_h / kv_nq2_h: invert per-head V rotation before unrotated W_O
+        const int64_t n_heads_q = cur->ne[0] / vedic_dv;
+        const int64_t n_tok     = cur->ne[1];
+        cur = ggml_reshape_3d(ctx0, cur, vedic_dv, n_heads_q, n_tok);
+        cur = ggml_vedic_fwht(ctx0, cur, vedic_dv, vedic_seed, il, VEDIC_SIGN_TAG_ATTN_V, true);
+        cur = ggml_reshape_2d(ctx0, cur, n_heads_q * vedic_dv, n_tok);
+    }
+#endif
 
     if (wo) {
         cur = build_lora_mm(wo, cur);

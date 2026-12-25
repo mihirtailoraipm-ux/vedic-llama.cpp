@@ -2392,6 +2392,25 @@ ggml_metal_pipeline_with_params ggml_metal_library_get_pipeline_l2_norm(ggml_met
     return res;
 }
 
+ggml_metal_pipeline_with_params ggml_metal_library_get_pipeline_vedic_fwht(ggml_metal_library_t lib, const ggml_tensor * op) {
+    assert(op->op == GGML_OP_VEDIC_FWHT);
+
+    char base[256];
+    char name[256];
+
+    const char * t_str = ggml_type_name(op->type);
+
+    snprintf(base, 256, "kernel_vedic_fwht_%s", t_str);
+    snprintf(name, 256, "%s", base);
+
+    ggml_metal_pipeline_with_params res = ggml_metal_library_get_pipeline(lib, name);
+    if (!res.pipeline) {
+        res = ggml_metal_library_compile_pipeline(lib, base, name, nullptr);
+    }
+
+    return res;
+}
+
 ggml_metal_pipeline_with_params ggml_metal_library_get_pipeline_group_norm(ggml_metal_library_t lib, const ggml_tensor * op) {
     assert(op->op == GGML_OP_GROUP_NORM);
 

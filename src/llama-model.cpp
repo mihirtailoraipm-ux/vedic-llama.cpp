@@ -2240,6 +2240,19 @@ bool llama_model_base::load_tensors(llama_model_loader & ml) {
 
 // read and check the prism.hadamard metadata, and record the folded weights (load_tensors_hadamard makes the tensors)
 void llama_model_base::load_hparams_hadamard(llama_model_loader & ml) {
+    // Load vedic-llama.cpp Hadamard metadata (ADR-005)
+    ml.get_key(LLM_KV_VEDIC_FORMAT_VERSION,            hparams.vedic.format_version,   false);
+    ml.get_key(LLM_KV_VEDIC_HADAMARD_ENABLED,          hparams.vedic.hadamard_enabled, false);
+    ml.get_key(LLM_KV_VEDIC_HADAMARD_BLOCK_SIZE,       hparams.vedic.block_size,       false);
+    {
+        const int64_t kid = gguf_find_key(ml.metadata, "vedic.hadamard.seed");
+        if (kid >= 0) {
+            hparams.vedic.seed = gguf_get_val_u64(ml.metadata, kid);
+        }
+    }
+    ml.get_key(LLM_KV_VEDIC_HADAMARD_FFN_DOWN_ROTATED, hparams.vedic.ffn_down_rotated, false);
+    ml.get_key(LLM_KV_VEDIC_HADAMARD_TIED_OUTPUT,      hparams.vedic.tied_output,      false);
+
     uint32_t hadamard_version = 0;
     ml.get_key(LLM_KV_PRISM_HADAMARD_TIED_OUTPUT, hdmd.tied_output, false);
     if (ml.get_key(LLM_KV_PRISM_HADAMARD_VERSION, hadamard_version, false)) {

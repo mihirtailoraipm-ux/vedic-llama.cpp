@@ -1824,6 +1824,17 @@ bool ggml_metal_device_supports_op(ggml_metal_device_t dev, const struct ggml_te
         case GGML_OP_SOFT_MAX:
         case GGML_OP_L2_NORM:
             return has_simdgroup_reduction && op->src[0]->type == GGML_TYPE_F32 && (ggml_is_contiguous_rows(op->src[0]));
+        case GGML_OP_VEDIC_FWHT:
+            {
+                const int32_t block_size = ggml_get_op_params_i32(op, 0);
+                return (op->src[0]->type == GGML_TYPE_F32 || op->src[0]->type == GGML_TYPE_F16) &&
+                       op->type == op->src[0]->type &&
+                       ggml_is_contiguous_rows(op->src[0]) &&
+                       ggml_is_contiguous_rows(op) &&
+                       block_size >= 2 && block_size <= 512 &&
+                       ((block_size & (block_size - 1)) == 0) &&
+                       (op->src[0]->ne[0] % block_size == 0);
+            }
         case GGML_OP_GROUP_NORM:
             return has_simdgroup_reduction &&
                 op->src[0]->type == GGML_TYPE_F32 &&

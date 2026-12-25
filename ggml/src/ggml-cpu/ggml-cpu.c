@@ -13,6 +13,9 @@
 #include "vec.h"
 #include "ops.h"
 #include "ggml.h"
+#ifdef GGML_USE_VEDIC
+#include "ggml-vedic.h"
+#endif
 #include "common.h"
 #include "tiled/tiled.h"
 
@@ -425,6 +428,20 @@ static const struct ggml_type_traits_cpu type_traits_cpu[GGML_TYPE_COUNT] = {
         .vec_dot_type             = GGML_TYPE_Q8_0,
         .nrows                    = 1,
     },
+#ifdef GGML_USE_VEDIC
+    [GGML_TYPE_KV_NQ4_H] = {
+        .from_float               = quantize_row_kv_nq4_h,
+        .vec_dot                  = ggml_vec_dot_kv_nq4_h_f32,
+        .vec_dot_type             = GGML_TYPE_F32,
+        .nrows                    = 1,
+    },
+    [GGML_TYPE_KV_NQ2_H] = {
+        .from_float               = quantize_row_kv_nq2_h,
+        .vec_dot                  = ggml_vec_dot_kv_nq2_h_f32,
+        .vec_dot_type             = GGML_TYPE_F32,
+        .nrows                    = 1,
+    },
+#endif
     [GGML_TYPE_I32] = {
         .from_float               = (ggml_from_float_t) ggml_cpu_fp32_to_i32,
     },
@@ -2041,6 +2058,10 @@ static void ggml_compute_forward(struct ggml_compute_params * params, struct ggm
             {
                 ggml_compute_forward_sigmoid_back(params, tensor);
             } break;
+        case GGML_OP_VEDIC_FWHT:
+            {
+                ggml_compute_forward_vedic_fwht(params, tensor);
+            } break;
         case GGML_OP_NORM:
             {
                 ggml_compute_forward_norm(params, tensor);
@@ -2550,6 +2571,7 @@ static int ggml_get_n_tasks(struct ggml_tensor * node, int n_threads) {
             break;
         case GGML_OP_SILU_BACK:
         case GGML_OP_SIGMOID_BACK:
+        case GGML_OP_VEDIC_FWHT:
         case GGML_OP_MUL:
         case GGML_OP_DIV:
         case GGML_OP_NORM:

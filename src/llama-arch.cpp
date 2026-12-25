@@ -546,6 +546,13 @@ static const std::map<llm_kv, const char *> LLM_KV_NAMES = {
     { LLM_KV_PRISM_HADAMARD_SIGN_WIDTHS,          "prism.hadamard.sign_widths"          },
     { LLM_KV_PRISM_HADAMARD_SIGN_VALUES,          "prism.hadamard.sign_values"          },
     { LLM_KV_PRISM_HADAMARD_WEIGHT_NAMES,         "prism.hadamard.weight_names"         },
+
+    { LLM_KV_VEDIC_FORMAT_VERSION,                "vedic.format_version"                },
+    { LLM_KV_VEDIC_HADAMARD_ENABLED,              "vedic.hadamard.enabled"              },
+    { LLM_KV_VEDIC_HADAMARD_BLOCK_SIZE,           "vedic.hadamard.block_size"           },
+    { LLM_KV_VEDIC_HADAMARD_SEED,                 "vedic.hadamard.seed"                 },
+    { LLM_KV_VEDIC_HADAMARD_FFN_DOWN_ROTATED,     "vedic.hadamard.ffn_down_rotated"     },
+    { LLM_KV_VEDIC_HADAMARD_TIED_OUTPUT,          "vedic.hadamard.tied_output"          },
     { LLM_KV_PRISM_HADAMARD_INVERSE_WEIGHT_NAMES, "prism.hadamard.inverse_weight_names" },
     { LLM_KV_PRISM_HADAMARD_GDN_V_GROUPED,        "prism.hadamard.gdn_v_grouped"        },
 

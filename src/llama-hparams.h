@@ -148,6 +148,16 @@ struct llama_hparams {
     float f_norm_eps;
     float f_norm_rms_eps;
     float f_norm_group_eps;
+
+    // vedic-llama.cpp metadata (ADR-001..005)
+    struct llama_vedic_hparams {
+        uint32_t format_version   = 0;
+        bool     hadamard_enabled = false;
+        uint32_t block_size       = 256;
+        uint64_t seed             = 0;
+        bool     ffn_down_rotated = false;
+        bool     tied_output      = false;
+    } vedic;
     float f_norm_rms_eps_latent = 0.0f; // RMS norm of the MLA q/kv latents (Raon-1 mini)
 
     // post norms use their own epsilon

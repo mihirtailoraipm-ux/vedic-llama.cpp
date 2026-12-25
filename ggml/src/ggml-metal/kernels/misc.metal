@@ -1008,3 +1008,101 @@ typedef decltype(kernel_top_k_mask<float>) kernel_top_k_mask_f_t;
 
 template [[host_name("kernel_top_k_mask_f16")]] kernel kernel_top_k_mask_h_t kernel_top_k_mask<half>;
 template [[host_name("kernel_top_k_mask_f32")]] kernel kernel_top_k_mask_f_t kernel_top_k_mask<float>;
+
+// ---------------------------------------------------------------------------
+// Vedic Orthogonal Block-FWHT (Sankalana-Vyavakalanabhyam) with SplitMix64 Signs
+// Bit-exact SplitMix64 sign match with CPU vedic_hadamard_apply_seeded_f32.
+// ---------------------------------------------------------------------------
+
+static inline uint64_t vedic_metal_splitmix64_mix(uint64_t z) {
+    z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ULL;
+    z = (z ^ (z >> 27)) * 0x94D049BB133111EBULL;
+    return z ^ (z >> 31);
+}
+
+static inline uint64_t vedic_metal_mix_seed(uint64_t seed, int32_t layer_id, int32_t tag) {
+    uint64_t s = seed;
+    s ^= ((uint64_t)(uint32_t)layer_id + 0x517CC1B727220A95ULL) * 0x9E3779B97F4A7C15ULL;
+    s ^= ((uint64_t)(uint32_t)tag      + 0x2545F4914F6CDD1DULL) * 0xBF58476D1CE4E5B9ULL;
+    s += 0x9E3779B97F4A7C15ULL;
+    return vedic_metal_splitmix64_mix(s);
+}
+
+static inline float vedic_metal_sign(uint64_t base_state, int32_t blk_idx, int32_t words_per_blk, int32_t elem_in_blk) {
+    const uint64_t word_idx = (uint64_t)blk_idx * (uint64_t)words_per_blk + (uint64_t)(elem_in_blk >> 6);
+    const uint64_t bits = vedic_metal_splitmix64_mix(base_state + (word_idx + 1ULL) * 0x9E3779B97F4A7C15ULL);
+    return ((bits >> (elem_in_blk & 63)) & 1ULL) ? 1.0f : -1.0f;
+}
+
+template <typename T>
+kernel void kernel_vedic_fwht(
+        constant ggml_metal_kargs_vedic_fwht & args,
+        device const char * src0,
+        device       char * dst,
+        uint3 tgpig[[threadgroup_position_in_grid]],
+        uint3 tpitg[[thread_position_in_threadgroup]]) {
+    const int32_t B      = args.block_size;
+    const int32_t half_B = B >> 1;
+    const int32_t tid    = (int32_t)tpitg.x;
+    if (tid >= half_B) {
+        return;
+    }
+
+    const int32_t blk_idx = (int32_t)tgpig.x;
+    const int32_t i1      = (int32_t)tgpig.y;
+    const int32_t i23     = (int32_t)tgpig.z;
+    const int32_t i2      = i23 % args.ne02;
+    const int32_t i3      = i23 / args.ne02;
+
+    device const T * s_row = (device const T *)(src0 + (uint64_t)i1 * args.nb01 + (uint64_t)i2 * args.nb02 + (uint64_t)i3 * args.nb03);
+    device       T * d_row = (device       T *)(dst  + (uint64_t)i1 * args.nb1  + (uint64_t)i2 * args.nb2  + (uint64_t)i3 * args.nb3);
+
+    const int32_t base_off = blk_idx * B;
+    const int32_t e0 = tid;
+    const int32_t e1 = tid + half_B;
+
+    float v0 = (float)s_row[base_off + e0];
+    float v1 = (float)s_row[base_off + e1];
+
+    const bool has_seed = (args.seed != 0ULL);
+    const uint64_t base_state = has_seed ? vedic_metal_mix_seed(args.seed, args.layer_id, args.tag) : 0ULL;
+    const int32_t words_per_blk = (B + 63) >> 6;
+
+    if (has_seed && args.inverse == 0) {
+        v0 *= vedic_metal_sign(base_state, blk_idx, words_per_blk, e0);
+        v1 *= vedic_metal_sign(base_state, blk_idx, words_per_blk, e1);
+    }
+
+    threadgroup float shmem[512];
+    shmem[e0] = v0;
+    shmem[e1] = v1;
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+
+    for (int32_t h = 1; h < B; h <<= 1) {
+        const int32_t mask = h - 1;
+        const int32_t j    = ((tid & ~mask) << 1) | (tid & mask);
+        const float u = shmem[j];
+        const float v = shmem[j + h];
+        shmem[j]     = u + v;
+        shmem[j + h] = u - v;
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+    }
+
+    const float scale = rsqrt((float)B);
+    float o0 = shmem[e0] * scale;
+    float o1 = shmem[e1] * scale;
+
+    if (has_seed && args.inverse != 0) {
+        o0 *= vedic_metal_sign(base_state, blk_idx, words_per_blk, e0);
+        o1 *= vedic_metal_sign(base_state, blk_idx, words_per_blk, e1);
+    }
+
+    d_row[base_off + e0] = (T)o0;
+    d_row[base_off + e1] = (T)o1;
+}
+
+typedef decltype(kernel_vedic_fwht<half>)  kernel_vedic_fwht_h_t;
+typedef decltype(kernel_vedic_fwht<float>) kernel_vedic_fwht_f_t;
+
+template [[host_name("kernel_vedic_fwht_f16")]] kernel kernel_vedic_fwht_h_t kernel_vedic_fwht<half>;
+template [[host_name("kernel_vedic_fwht_f32")]] kernel kernel_vedic_fwht_f_t kernel_vedic_fwht<float>;

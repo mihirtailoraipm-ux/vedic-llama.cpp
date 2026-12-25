@@ -3,6 +3,7 @@
 #include "llama-model-loader.h"
 #include "llama-ext.h"
 #include "llama-quant.h"
+#include "llama-vedic.h"
 
 #include <algorithm>
 #include <array>
@@ -3788,6 +3789,10 @@ static void llama_model_quantize_impl(const std::string & fname_inp, const std::
         ::zeros(fout, meta_size);
     };
 
+    // Initialize optional Vedic offline Hadamard rotator BEFORE sizing GGUF metadata header
+    llama_vedic_rotator vedic_rot;
+    vedic_rot.init(ml, model->hparams, params, ctx_outs[0].get());
+
     // no output file for --dry-run
     if (!params->dry_run) { new_ofstream(0); }
 
@@ -3819,8 +3824,10 @@ static void llama_model_quantize_impl(const std::string & fname_inp, const std::
         const ggml_type cur_type = tensor->type;
         const ggml_type new_type = tm.target_type;
 
-        // If we've decided to quantize to the same type the tensor is already in then there's nothing to do.
-        bool quantize = cur_type != new_type;
+        // If we've decided to quantize to the same type the tensor is already in then there's nothing to do
+        // (unless Vedic offline rotation must transform this tensor in FP32).
+        const bool vedic_transform = vedic_rot.needs_transform(tm.name);
+        bool quantize = cur_type != new_type || vedic_transform;
 
         size_t new_size;
 
@@ -3897,8 +3904,12 @@ static void llama_model_quantize_impl(const std::string & fname_inp, const std::
                 const size_t row_size_dst = ggml_row_size(new_type,     n_per_row);
 
                 // process the rows in slabs, so that the buffers stay below max_buf_size
-                const size_t bytes_per_row = row_size_src + row_size_dst + (tensor->type == GGML_TYPE_F32 ? 0 : n_per_row*sizeof(float));
-                const int64_t nrows_slab = std::max<int64_t>(1, std::min<int64_t>(nrows_total, max_buf_size/bytes_per_row));
+                const size_t bytes_per_row = row_size_src + row_size_dst + (tensor->type == GGML_TYPE_F32 && !vedic_transform ? 0 : n_per_row*sizeof(float));
+                int64_t nrows_slab = std::max<int64_t>(1, std::min<int64_t>(nrows_total, max_buf_size/bytes_per_row));
+                if (vedic_rot.needs_full_tensor(tm.name)) {
+                    // Column-wise residual rotation requires all ne[1] rows resident in one slab
+                    nrows_slab = nrows_total;
+                }
 
                 static constexpr int64_t min_chunk_size = 32 * 512;
                 const int64_t chunk_size = (n_per_row >= min_chunk_size ? n_per_row : n_per_row * ((min_chunk_size + n_per_row - 1)/n_per_row));
@@ -3912,13 +3923,20 @@ static void llama_model_quantize_impl(const std::string & fname_inp, const std::
                     const void * src = load_range(ir*row_size_src, nrows_cur*row_size_src);
 
                     const float * f32_data;
-                    if (tensor->type == GGML_TYPE_F32) {
+                    if (tensor->type == GGML_TYPE_F32 && !vedic_transform) {
                         f32_data = (const float *) src;
                     } else {
                         if (f32_conv_buf.size() < (size_t) nelements_cur) {
                             f32_conv_buf.resize(nelements_cur);
                         }
-                        llama_tensor_dequantize_impl(tensor->type, src, (float *) f32_conv_buf.data(), workers, nelements_cur, nthread);
+                        if (tensor->type == GGML_TYPE_F32) {
+                            std::memcpy(f32_conv_buf.data(), src, (size_t) nelements_cur * sizeof(float));
+                        } else {
+                            llama_tensor_dequantize_impl(tensor->type, src, (float *) f32_conv_buf.data(), workers, nelements_cur, nthread);
+                        }
+                        if (vedic_transform) {
+                            vedic_rot.transform_slab(tm.name, (float *) f32_conv_buf.data(), n_per_row, nrows_cur);
+                        }
                         f32_data = (const float *) f32_conv_buf.data();
                     }
 
@@ -3992,7 +4010,10 @@ llama_model_quantize_params llama_model_quantize_default_params() {
         /*.target_exclude              =*/ nullptr,
         /*.abort_callback              =*/ nullptr,
         /*.abort_callback_data         =*/ nullptr,
-        /*.dkl_probes                  =*/ nullptr
+        /*.dkl_probes                  =*/ nullptr,
+        /*.vedic_rotate                =*/ false,
+        /*.vedic_rotate_ffn_down       =*/ true,
+        /*.vedic_seed                  =*/ 0
     };
 
     return result;

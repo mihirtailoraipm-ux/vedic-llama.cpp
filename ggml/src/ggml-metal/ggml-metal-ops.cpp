@@ -409,6 +409,10 @@ static int ggml_metal_op_encode_impl(ggml_metal_op_t ctx, int idx) {
             {
                 n_fuse = ggml_metal_op_l2_norm(ctx, idx);
             } break;
+        case GGML_OP_VEDIC_FWHT:
+            {
+                n_fuse = ggml_metal_op_vedic_fwht(ctx, idx);
+            } break;
         case GGML_OP_GROUP_NORM:
             {
                 n_fuse = ggml_metal_op_group_norm(ctx, idx);
@@ -4759,6 +4763,67 @@ int ggml_metal_op_l2_norm(ggml_metal_op_t ctx, int idx) {
     ggml_metal_encoder_set_threadgroup_memory_size(enc, smem, 0);
 
     ggml_metal_encoder_dispatch_threadgroups(enc, ne01, ne02, ne03, nth, 1, 1);
+
+    return 1;
+}
+
+int ggml_metal_op_vedic_fwht(ggml_metal_op_t ctx, int idx) {
+    ggml_tensor * op = ctx->node(idx);
+
+    ggml_metal_library_t lib = ctx->lib;
+    ggml_metal_encoder_t enc = ctx->enc;
+
+    GGML_TENSOR_LOCALS( int32_t, ne0, op->src[0], ne);
+    GGML_TENSOR_LOCALS(uint64_t, nb0, op->src[0], nb);
+    GGML_TENSOR_LOCALS( int32_t, ne,  op,         ne);
+    GGML_TENSOR_LOCALS(uint64_t, nb,  op,         nb);
+
+    GGML_ASSERT(ggml_is_contiguous_rows(op->src[0]));
+    GGML_ASSERT(ggml_is_contiguous_rows(op));
+
+    const int32_t  block_size = ggml_get_op_params_i32(op, 0);
+    const uint32_t seed_lo    = (uint32_t)ggml_get_op_params_i32(op, 1);
+    const uint32_t seed_hi    = (uint32_t)ggml_get_op_params_i32(op, 2);
+    const uint64_t seed       = (uint64_t)seed_lo | ((uint64_t)seed_hi << 32);
+    const int32_t  layer_id   = ggml_get_op_params_i32(op, 3);
+    const int32_t  tag        = ggml_get_op_params_i32(op, 4);
+    const int32_t  inverse    = ggml_get_op_params_i32(op, 5);
+
+    GGML_ASSERT(block_size >= 2 && block_size <= 512 && ((block_size & (block_size - 1)) == 0));
+    GGML_ASSERT(ne00 % block_size == 0);
+
+    ggml_metal_buffer_id bid_src0 = ggml_metal_get_buffer_id(op->src[0]);
+    ggml_metal_buffer_id bid_dst  = ggml_metal_get_buffer_id(op);
+
+    ggml_metal_kargs_vedic_fwht args = {
+        /*.ne00       =*/ ne00,
+        /*.ne01       =*/ ne01,
+        /*.ne02       =*/ ne02,
+        /*.ne03       =*/ ne03,
+        /*.nb01       =*/ nb01,
+        /*.nb02       =*/ nb02,
+        /*.nb03       =*/ nb03,
+        /*.nb1        =*/ nb1,
+        /*.nb2        =*/ nb2,
+        /*.nb3        =*/ nb3,
+        /*.block_size =*/ block_size,
+        /*.layer_id   =*/ layer_id,
+        /*.tag        =*/ tag,
+        /*.inverse    =*/ inverse,
+        /*.seed       =*/ seed,
+    };
+
+    auto pipeline = ggml_metal_library_get_pipeline_vedic_fwht(lib, op);
+
+    const int32_t n_blocks = ne00 / block_size;
+    const int32_t nth      = block_size / 2;
+
+    ggml_metal_encoder_set_pipeline(enc, pipeline);
+    ggml_metal_encoder_set_bytes   (enc, &args, sizeof(args), 0);
+    ggml_metal_encoder_set_buffer  (enc, bid_src0, 1);
+    ggml_metal_encoder_set_buffer  (enc, bid_dst,  2);
+
+    ggml_metal_encoder_dispatch_threadgroups(enc, n_blocks, ne01, ne02 * ne03, nth, 1, 1);
 
     return 1;
 }

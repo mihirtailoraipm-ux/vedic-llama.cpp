@@ -5,6 +5,9 @@
 #include "binary-ops.h"
 #include "simd-gemm.h"
 #include "ggml.h"
+#ifdef GGML_USE_VEDIC
+#include "ggml-vedic.h"
+#endif
 #include "unary-ops.h"
 #include "vec.h"
 
@@ -691,6 +694,10 @@ void ggml_compute_forward_add(
         case GGML_TYPE_TQ1_0:
         case GGML_TYPE_TQ2_0:
         case GGML_TYPE_PTQ1_0:
+#ifdef GGML_USE_VEDIC
+        case GGML_TYPE_KV_NQ4_H:
+        case GGML_TYPE_KV_NQ2_H:
+#endif
         case GGML_TYPE_IQ2_XXS:
         case GGML_TYPE_IQ2_XS:
         case GGML_TYPE_IQ3_XXS:
@@ -1150,6 +1157,10 @@ void ggml_compute_forward_add1(
         case GGML_TYPE_TQ1_0:
         case GGML_TYPE_TQ2_0:
         case GGML_TYPE_PTQ1_0:
+#ifdef GGML_USE_VEDIC
+        case GGML_TYPE_KV_NQ4_H:
+        case GGML_TYPE_KV_NQ2_H:
+#endif
         case GGML_TYPE_IQ2_XXS:
         case GGML_TYPE_IQ2_XS:
         case GGML_TYPE_IQ3_XXS:
@@ -1283,6 +1294,10 @@ void ggml_compute_forward_acc(
         case GGML_TYPE_TQ1_0:
         case GGML_TYPE_TQ2_0:
         case GGML_TYPE_PTQ1_0:
+#ifdef GGML_USE_VEDIC
+        case GGML_TYPE_KV_NQ4_H:
+        case GGML_TYPE_KV_NQ2_H:
+#endif
         case GGML_TYPE_IQ2_XXS:
         case GGML_TYPE_IQ2_XS:
         case GGML_TYPE_IQ3_XXS:
@@ -5047,6 +5062,10 @@ void ggml_compute_forward_out_prod(
         case GGML_TYPE_TQ1_0:
         case GGML_TYPE_TQ2_0:
         case GGML_TYPE_PTQ1_0:
+#ifdef GGML_USE_VEDIC
+        case GGML_TYPE_KV_NQ4_H:
+        case GGML_TYPE_KV_NQ2_H:
+#endif
         case GGML_TYPE_IQ2_XXS:
         case GGML_TYPE_IQ2_XS:
         case GGML_TYPE_IQ3_XXS:
@@ -5379,6 +5398,10 @@ void ggml_compute_forward_set(
         case GGML_TYPE_TQ1_0:
         case GGML_TYPE_TQ2_0:
         case GGML_TYPE_PTQ1_0:
+#ifdef GGML_USE_VEDIC
+        case GGML_TYPE_KV_NQ4_H:
+        case GGML_TYPE_KV_NQ2_H:
+#endif
         case GGML_TYPE_IQ2_XXS:
         case GGML_TYPE_IQ2_XS:
         case GGML_TYPE_IQ3_XXS:
@@ -5606,6 +5629,10 @@ void ggml_compute_forward_get_rows(
         case GGML_TYPE_TQ1_0:
         case GGML_TYPE_TQ2_0:
         case GGML_TYPE_PTQ1_0:
+#ifdef GGML_USE_VEDIC
+        case GGML_TYPE_KV_NQ4_H:
+        case GGML_TYPE_KV_NQ2_H:
+#endif
         case GGML_TYPE_IQ2_XXS:
         case GGML_TYPE_IQ2_XS:
         case GGML_TYPE_IQ3_XXS:
@@ -6343,6 +6370,10 @@ void ggml_compute_forward_clamp(
         case GGML_TYPE_TQ1_0:
         case GGML_TYPE_TQ2_0:
         case GGML_TYPE_PTQ1_0:
+#ifdef GGML_USE_VEDIC
+        case GGML_TYPE_KV_NQ4_H:
+        case GGML_TYPE_KV_NQ2_H:
+#endif
         case GGML_TYPE_IQ2_XXS:
         case GGML_TYPE_IQ2_XS:
         case GGML_TYPE_IQ3_XXS:
@@ -13054,4 +13085,63 @@ void ggml_compute_forward_lightning_indexer(
             }
         }
     }
+}
+
+void ggml_compute_forward_vedic_fwht(const ggml_compute_params * params, ggml_tensor * dst) {
+#ifdef GGML_USE_VEDIC
+    const ggml_tensor * src0 = dst->src[0];
+    GGML_ASSERT(src0 != nullptr);
+    GGML_ASSERT(src0->type == GGML_TYPE_F32 || src0->type == GGML_TYPE_F16);
+    GGML_ASSERT(dst->type == src0->type);
+
+    const int32_t  block_size = ggml_get_op_params_i32(dst, 0);
+    const uint32_t seed_lo    = (uint32_t)ggml_get_op_params_i32(dst, 1);
+    const uint32_t seed_hi    = (uint32_t)ggml_get_op_params_i32(dst, 2);
+    const uint64_t seed       = (uint64_t)seed_lo | ((uint64_t)seed_hi << 32);
+    const int32_t  layer_id   = ggml_get_op_params_i32(dst, 3);
+    const int32_t  tag        = ggml_get_op_params_i32(dst, 4);
+    const bool     inverse    = ggml_get_op_params_i32(dst, 5) != 0;
+
+    GGML_TENSOR_UNARY_OP_LOCALS
+
+    const int ith = params->ith;
+    const int nth = params->nth;
+
+    const int64_t nr = ne1 * ne2 * ne3;
+    const int64_t rows_per_thread = (nr + nth - 1) / nth;
+    const int64_t ir0 = ith * rows_per_thread;
+    const int64_t ir1 = MIN(ir0 + rows_per_thread, nr);
+
+    std::vector<float> tmp_f32;
+    if (src0->type == GGML_TYPE_F16) {
+        tmp_f32.resize((size_t)ne0);
+    }
+
+    for (int64_t r = ir0; r < ir1; ++r) {
+        const int64_t i3 = r / (ne1 * ne2);
+        const int64_t i2 = (r - i3 * ne1 * ne2) / ne1;
+        const int64_t i1 = r - i3 * ne1 * ne2 - i2 * ne1;
+
+        const char * src_ptr = (const char *)src0->data + i1 * nb01 + i2 * nb02 + i3 * nb03;
+        char       * dst_ptr = (char       *)dst->data  + i1 * nb1  + i2 * nb2  + i3 * nb3;
+
+        if (src0->type == GGML_TYPE_F32) {
+            float * drow = (float *)dst_ptr;
+            if (dst_ptr != src_ptr) {
+                memcpy(drow, src_ptr, (size_t)ne0 * sizeof(float));
+            }
+            vedic_hadamard_apply_seeded_f32(drow, (int32_t)ne0, block_size, seed, layer_id, tag, inverse);
+        } else {
+            const ggml_fp16_t * srow = (const ggml_fp16_t *)src_ptr;
+            ggml_fp16_t       * drow = (ggml_fp16_t       *)dst_ptr;
+            ggml_fp16_to_fp32_row(srow, tmp_f32.data(), ne0);
+            vedic_hadamard_apply_seeded_f32(tmp_f32.data(), (int32_t)ne0, block_size, seed, layer_id, tag, inverse);
+            ggml_fp32_to_fp16_row(tmp_f32.data(), drow, ne0);
+        }
+    }
+#else
+    GGML_UNUSED(params);
+    GGML_UNUSED(dst);
+    GGML_ABORT("GGML_OP_VEDIC_FWHT requires -DGGML_VEDIC=ON");
+#endif
 }

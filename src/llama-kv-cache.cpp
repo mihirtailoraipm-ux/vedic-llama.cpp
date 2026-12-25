@@ -402,8 +402,19 @@ llama_kv_cache::llama_kv_cache(
                     model.attn_rot ? "LLAMA_ATTN_ROT_DISABLE" : "llama_model_set_attn_rot");
         }
 
+        const bool vedic_handles_k =
+            hparams.vedic.hadamard_enabled ||
+            type_k == GGML_TYPE_KV_NQ4_H ||
+            type_k == GGML_TYPE_KV_NQ2_H;
+
+        const bool vedic_handles_v =
+            hparams.vedic.hadamard_enabled ||
+            type_v == GGML_TYPE_KV_NQ4_H ||
+            type_v == GGML_TYPE_KV_NQ2_H;
+
         bool attn_rot_k =
             !attn_rot_disable &&
+            !vedic_handles_k &&
             n_embd_head_k_all > 0 &&
             ggml_is_quantized(type_k) &&
             hparams.n_embd_head_k() % 64 == 0;
@@ -415,6 +426,7 @@ llama_kv_cache::llama_kv_cache(
 
         const bool attn_rot_v =
             !attn_rot_disable &&
+            !vedic_handles_v &&
             n_embd_head_v_all > 0 &&
             ggml_is_quantized(type_v) &&
             hparams.n_embd_head_v() % 64 == 0;

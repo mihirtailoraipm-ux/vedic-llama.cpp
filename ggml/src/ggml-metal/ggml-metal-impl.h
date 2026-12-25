@@ -1498,4 +1498,22 @@ typedef struct {
     int64_t ne;
 } ggml_metal_kargs_silu_back;
 
+typedef struct {
+    int32_t  ne00;
+    int32_t  ne01;
+    int32_t  ne02;
+    int32_t  ne03;
+    uint64_t nb01;
+    uint64_t nb02;
+    uint64_t nb03;
+    uint64_t nb1;
+    uint64_t nb2;
+    uint64_t nb3;
+    int32_t  block_size;
+    int32_t  layer_id;
+    int32_t  tag;
+    int32_t  inverse;
+    uint64_t seed;
+} ggml_metal_kargs_vedic_fwht;
+
 #endif // GGML_METAL_IMPL

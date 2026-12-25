@@ -259,9 +259,11 @@ extern "C" {
         GGML_TYPE_NVFP4   = 40, // NVFP4 (4 blocks, E4M3 scale)
         GGML_TYPE_Q1_0    = 41,
         GGML_TYPE_Q2_0    = 42,
-        GGML_TYPE_F8_E4M3 = 43,
-        GGML_TYPE_PTQ1_0  = 143, // ternary, group 128
-        GGML_TYPE_COUNT   = 144,
+        GGML_TYPE_F8_E4M3  = 43,
+        GGML_TYPE_PTQ1_0   = 143, // ternary, group 128
+        GGML_TYPE_KV_NQ4_H = 144, // vedic: 4-bit Nikhilam base-offset rotated KV cache (128 elems, 4.25 bpw)
+        GGML_TYPE_KV_NQ2_H = 145, // vedic: 2-bit Nikhilam base-offset rotated KV cache (128 elems, 2.25 bpw)
+        GGML_TYPE_COUNT    = 146,
     };
 
     // [TAG_GGML_PREC]
@@ -436,6 +438,8 @@ extern "C" {
         GGML_OP_SLEEP,
 
         GGML_OP_SIGMOID_BACK,
+
+        GGML_OP_VEDIC_FWHT,
 
         GGML_OP_COUNT,
     };
@@ -2716,6 +2720,16 @@ extern "C" {
             struct ggml_context * ctx,
             struct ggml_tensor  * a,   // wait after this tensor has executed, return value is simply a full view of this tensor
             int32_t               us); // amount of time to wait in microseconds
+
+    // vedic-llama.cpp: zero-multiplier block-diagonal orthogonal FWHT with fused SplitMix64 Rademacher signs
+    GGML_API struct ggml_tensor * ggml_vedic_fwht(
+            struct ggml_context * ctx,
+            struct ggml_tensor  * a,
+            int32_t               block_size,
+            uint64_t              seed,
+            int32_t               layer_id,
+            int32_t               tag,
+            bool                  inverse);
 
     // loss function
 
