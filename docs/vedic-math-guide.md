@@ -1,6 +1,6 @@
 # What LLM Math Did Before vs. What `vedic-llama.cpp` Does Now (ASD-STE100 Plain English)
 
-> **Purpose:** This document explains every math change in `vedic-llama.cpp` in simple, plain English (ASD-STE100 style). It shows how a standard LLM calculates today (**Before**) and how `vedic-llama.cpp` calculates (**After**), with small hand examples and real test numbers from `Llama-3.2-3B-Instruct` (3.21 billion weights).
+> **Purpose:** This document explains every math change in `vedic-llama.cpp` in simple, plain English (ASD-STE100 style). It shows how a standard LLM calculates today (**Before**) and how `vedic-llama.cpp` calculates (**After**), with small hand examples and real test numbers across **10 open-weight models (`3B` to `70B`) from 7 major model families** (`Llama-3.2`, `Gemma-3`, `Qwen2.5`, `Llama-3.1`, `Qwen3`, `DeepSeek-R1-Distill`, and `Mistral-v0.3`).
 
 ---
 
@@ -43,9 +43,14 @@ On a normal laptop, **memory speed is the bottleneck**. The processor waits most
 - Because the mix is **orthogonal** (reversible), mixing the input by `Q` and the weights by `Q` cancels out completely: `(Q·x) · (Q·w) = x · w`.
 - We do the weight mix **once offline** during `llama-quantize`, and fuse the RMSNorm scale weights at the same time.
 
-### Real Measured Result (`Llama-3.2-3B-Instruct`)
+### Real Measured Results (5 Model Families Tested)
 - Peak-to-average spike ratio dropped **4.52×** (`13.48× → 2.99×`).
-- Exact FP16 text error stayed identical: **`8.3524` (stock) vs. `8.3529` (rotated)** on CPU (`+0.006%`), and **`10.3267` vs. `10.3278`** on Apple Metal GPU (`+2.5%` time).
+- Exact offline rotation Identity Gate passed across **every tested pre-RMSNorm architecture** on official WikiText-2:
+  - `Llama-3.2-3B-Instruct` (FP16): **`8.3524` (stock) vs. `8.3529` (rotated)** on CPU (`|ΔPPL| = 0.0005`), and **`10.3267` vs. `10.3278`** on Apple Metal GPU (`+2.5%` time).
+  - `Qwen2.5-7B-Instruct` (`Q8_0`, with QKV biases): **`7.4963` vs. `7.4931`** (`|ΔPPL| = 0.0032`).
+  - `Mistral-7B-Instruct-v0.3` (`Q8_0`, SentencePiece 32k): **`7.5966` vs. `7.5934`** (`|ΔPPL| = 0.0032`).
+  - `Llama-3.1-8B-Instruct` (`Q8_0`, untied 128k vocab): **`8.5664` vs. `8.5773`** (`|ΔPPL| = 0.0109`).
+  - `Qwen3-8B` (`Q8_0`, with QK-norm): **`11.4444` vs. `11.4642`** (`|ΔPPL| = 0.0198`).
 
 ---
 
@@ -68,10 +73,18 @@ On a normal laptop, **memory speed is the bottleneck**. The processor waits most
    - Instead of computing `sum(q[i] * (base + d * delta[i]))` the slow way, it computes:
    - **`base * sum(q[i]) + d * sum(q[i] * delta[i])`**.
 
-### Real Measured Result (`Llama-3.2-3B-Instruct`, 16k Context)
-- `f16` KV RAM: `1,792.0 MiB` (`PPL = 8.3524`).
-- **`kv_nq4_h` KV RAM:** **`476.0 MiB`** (**3.76× smaller**, 28 MiB smaller than stock `q4_0`) with **`PPL = 8.5097`**.
-- **`kv_nq2_h` KV RAM:** **`252.0 MiB`** (**7.11× smaller** — saves **1.54 GiB** at 16k context) with **`PPL = 15.2614`**.
+### Real Measured Results (Cross-Family KV Cache & 64k–128k Stress Tests)
+- **`Llama-3.2-3B-Instruct` @ 16k Context:** `f16` KV uses `1,792.0 MiB` (`PPL = 8.35`); **`kv_nq4_h` uses `476.0 MiB` (3.76× smaller, `PPL = 8.51`)**; **`kv_nq2_h` uses `252.0 MiB` (7.11× smaller, saves `1.54 GiB`, `PPL = 15.26`)**.
+- **Cross-Model Metal GPU KV Quality (`-c 2048 -ngl 99 -fa on`, Stock `Q4_K_M` weights):**
+  - `Mistral-7B-Instruct-v0.3`: `f16` `4.90` → **`kv_nq4_h` `4.94` (`+0.04` PPL)** → **`kv_nq2_h` `5.70` (`+0.80` PPL at 7.11× smaller KV)**.
+  - `Llama-3.1-8B-Instruct`: `f16` `5.88` → **`kv_nq4_h` `5.95` (`+0.07` PPL)** → `kv_nq2_h` `9.34`.
+  - `Qwen3-8B` (`QK-norm`): `f16` `7.49` → **`kv_nq4_h` `7.57` (`+0.08` PPL)** → `kv_nq2_h` `25.79`.
+  - `Gemma-3-4B-IT` (`d_head=256`): `f16` `12.33` → **`kv_nq4_h` `12.67` (`+0.34` PPL)**. *(2-bit `kv_nq2_h` is too coarse for Gemma-3's 4 KV heads + logit softcapping; use `kv_nq4_h`.)*
+  - *Honest architecture note:* `Qwen2.5-7B` and `DeepSeek-R1-Distill-Qwen-7B` (which share GQA 7:1 `n_kv=4` + huge `attn_k/v` biases) degrade on **both** stock `q4_0` and `kv_nq4_h` (`>750` PPL), whereas `Qwen2.5-14B` (`n_kv=8`) and `Qwen3-8B` (`QK-norm`) work cleanly with `kv_nq4_h`.
+- **24 GB Mac "Impossible Context" Proof (`Qwen2.5-14B-Instruct` @ `65,536` & `131,072` tokens):**
+  - Stock `Q4_K_M + f16 KV @ 65,536` (`-ngl 99`): **Crashed in 6.0 seconds** (out of Metal memory).
+  - **Vedic `laptop-8gb + kv_nq4_h @ 65,536` (`-ngl 99`):** **Ran in `8.38 GiB` RAM with `0 MiB` swap** and **found the exact hidden passkey (`VEDIC-32K-749281`)** inside a 32,000-token haystack!
+  - **Vedic `laptop-8gb + kv_nq2_h @ 131,072` (`-ngl 99`):** **Allocated and finished a full 128k context window** on a 14B model in **`8.64 GiB` RAM with `0 MiB` swap**.
 
 ---
 
@@ -98,14 +111,22 @@ On a normal laptop, **memory speed is the bottleneck**. The processor waits most
    - For every 4 input activations `(a0, a1, a2, a3)`, we pre-build a 16-entry signed `int8` table of all `±a0 ± a1 ± a2 ± a3` sums using **only 8 add/subtracts** (and scaled to `|a| <= 31` so `|sum| <= 124 < 127` — guaranteed never to overflow!).
    - Multiplying weights becomes pure table lookups (`vqtbl1q_s8` / `VPSHUFB`) with **zero hardware multipliers**.
 
-### Real Measured Result (`Llama-3.2-3B-Instruct`, v1.1 on Apple M4 Pro CPU & Metal GPU `-ngl 99`)
-- **Perplexity (Official WikiText-2):**
-  - Stock `Q2_K` (`1.26 GiB`): `16.35` (no `imatrix`) / `14.45` (with `imatrix`).
-  - **Vedic v1.1 `laptop-8gb` (`1.12 GiB`, 11.1% smaller):** **`16.28`** / **`14.06`** (**beats stock `Q2_K` on both!**).
-  - **Vedic v1.1 `laptop-16gb` (`1.23 GiB`, 2.4% smaller):** **`14.50`** / **`12.85`** (**-1.60 to -1.85 PPL better than stock `Q2_K`!**).
-- **Speed (`llama-bench` on Apple M4 Pro):**
-  - **Apple Metal GPU (`-ngl 99`, `tg128`):** `laptop-8gb` hits **`104.13 tokens/sec`** and `laptop-16gb` hits **`101.59 tokens/sec`** — **+24% to +27.5% faster than stock `Q2_K` (`81.66 t/s`)** and **+6% to +8.8% faster than stock `Q4_K_M` (`95.75 t/s`)**!
-  - **CPU-only (`-ngl 0 -t 8`, `tg64`):** `laptop-8gb` (`70.49 t/s`) and `laptop-16gb` (`70.66 t/s`) are **+7.1% to +7.3% faster than stock `Q2_K` (`65.83 t/s`)**.
+### Real Measured Results Across 9 Models (`3B → 32B`, v1.1 on Apple M4 Pro Metal GPU `-ngl 99`)
+
+| Model | Stock `Q4_K_M` (GiB / PPL / GPU t/s) | Stock `Q2_K` (GiB / PPL / GPU t/s) | **Vedic `laptop-8gb`** (GiB / PPL / GPU t/s) | **Vedic `laptop-16gb`** (GiB / PPL / GPU t/s) | GPU Speedup vs `Q2_K` (`l8` / `l16`) |
+|---|---|---|---|---|---|
+| **Llama-3.2-3B-Instruct** | 1.87 / 10.65 / 95.8 | 1.26 / 14.45 / 81.7 | **1.12 / 14.06 / 104.1** | **1.23 / 12.85 / 101.6** | **+27.5%** / **+24.4%** |
+| **Gemma-3-4B-IT** (`d_head=256`) | 2.32 / 15.28 / 75.3 | 1.61 / 15.99 / 65.4 | 1.35 / 17.04 / **82.0** | **1.51 / 15.92 / 81.0** | **+25.4%** / **+23.8%** |
+| **Qwen2.5-7B-Instruct** | 4.36 / 6.24 / 49.1 | 2.81 / 7.50 / 38.1 | 2.64 / 8.08 / **51.3** | **2.93 / 7.44 / 48.7** | **+34.6%** / **+27.9%** |
+| **Llama-3.1-8B-Instruct** | 4.58 / 7.08 / 44.3 | 2.96 / 9.45 / 37.6 | **2.78 / 9.33 / 49.7** | **3.07 / 8.48 / 47.2** | **+32.3%** / **+25.6%** |
+| **Qwen3-8B** (`QK-norm`) | 4.68 / 8.89 / 43.4 | 3.06 / 9.76 / 38.3 | 2.84 / 10.60 / **48.4** | **3.15 / 9.76 / 46.3** | **+26.4%** / **+20.9%** |
+| **DeepSeek-R1-Distill-Qwen-7B** | 4.36 / 21.35 / 46.1 | 2.81 / 23.87 / 39.4 | 2.64 / 26.56 / **50.9** | 2.93 / 24.79 / **48.4** | **+29.1%** / **+22.7%** |
+| **Mistral-7B-Instruct-v0.3** | 4.07 / 5.91 / 46.9 | 2.54 / 6.44 / 39.4 | 2.44 / 6.63 / **52.8** | **2.65 / 6.36 / 49.4** | **+33.8%** / **+25.3%** |
+| **Qwen2.5-14B-Instruct** | 8.37 / 4.11 / 24.4 | 5.37 / 6.14 / 20.8 | 5.02 / 6.81 / **27.9** | **5.54 / 5.96 / 26.2** | **+33.9%** / **+25.9%** |
+| **Qwen2.5-32B-Instruct** *(0-imat)* | 18.49 / **OOM** / **OOM** | 11.47 / 6.65 / 9.4 | 10.71 / 7.30 / **13.4** | **11.84 / 5.93 / 12.1** | **+42.8%** / **+29.6%** |
+
+- **Universal Metal GPU Speed Win (`9/9` models):** `laptop-8gb` beats stock `Q2_K` by **`+25.4%` to `+42.8%`** AND beats stock `Q4_K_M` by **`+4.5%` to `+14.4%`** on every model tested while using `3.7%–15.9%` less disk than `Q2_K`.
+- **Quality Win (`8/9` models):** `laptop-16gb` matches or beats `Q2_K` perplexity on 8 of 9 models (including **`5.93` vs `6.65` on `Qwen2.5-32B`**) while running **`+20.9%` to `+29.6%` faster** on Metal GPU.
 
 ---
 
@@ -121,10 +142,10 @@ On a normal laptop, **memory speed is the bottleneck**. The processor waits most
   - **Fragile parts (tiny fraction of RAM):** Protect early super-weight layers (`blk.0..2.ffn_down` in `Q4_K`), first/last 2 layers, `attn_v`, `attn_output`, and embeddings (`VQ3_H` / `Q4_K`).
   - **Robust bulk (most of the RAM):** Pack `attn_q`, `attn_k`, `ffn_gate`, and `ffn_up` into ultra-compact 2-bit `VQ2_H`.
 
-### Real Measured Result (`Llama-3.2-3B-Instruct`, v1.1)
-- `laptop-8gb`: **`5.99 GiB → 1.12 GiB`** (**5.35× smaller** than FP16, **11.1% smaller** than `Q2_K`, **lower PPL**, **+27.5% faster on Metal GPU**).
-- `laptop-16gb`: **`5.99 GiB → 1.23 GiB`** (**4.87× smaller** than FP16, **2.4% smaller** than `Q2_K`, **-1.60 to -1.85 better PPL**, **+24.4% faster on Metal GPU**).
-- Protecting `blk.0..2.ffn_down` super-weights plus 16-element *Nikhilam* base offsets drops `laptop-16gb` WikiText-2 PPL all the way from `111.5 → 39.9 → 14.50` (`12.85` with `imatrix`)!
+### Real Measured Results (`3B → 70B` on a 24 GB Mac)
+- **`Llama-3.2-3B-Instruct`:** `5.99 GiB → 1.12 GiB` (`laptop-8gb`, **5.35× smaller**, `104.1 t/s` Metal) and `1.23 GiB` (`laptop-16gb`, `-1.60` PPL better than `Q2_K`, `101.6 t/s` Metal).
+- **`Qwen2.5-32B-Instruct` ("Impossible 32B Flagship on 24 GB Mac"):** Stock `Q4_K_M` (`18.49 GiB`) **crashed with Apple Metal Out-Of-Memory (`kIOGPUCommandBufferCallbackErrorOutOfMemory`)**. Vedic `laptop-16gb` (`11.84 GiB`, **`5.93` PPL vs `Q2_K` `6.65`**, **`12.14 t/s`**) and `laptop-8gb` (`10.71 GiB`, **`13.38 t/s`, +42.8% vs `Q2_K`**) ran **100% on Metal GPU with `0 MiB` swap**, including live **16,384-token** code generation (`8.24–9.77 GiB` RAM)!
+- **`Llama-3.3-70B-Instruct` ("70B Dense Inside 24 GB RAM"):** `ternary-native` shrank the `141 GB` FP16 model **9.4× to `15.06 GiB`**, running inside 24 GB RAM at `16.46 GiB` peak RSS with **`0 MiB` swap growth** (`1.87×` faster PPL pass than `Stock Q2_K` `24.56 GiB`). *(Honest v1.1 limits logged for v1.2: 1.75-bit PTQ ternary requires BitNet-style QAT weights for text quality, and 80-layer 70B `laptop-8gb` needs `imatrix` + deeper `ffn_down`/`output.weight` protection + `kv_nq4_h` instead of 2-bit `kv_nq2_h`.)*
 
 ---
 
@@ -235,11 +256,11 @@ On a normal laptop, **memory speed is the bottleneck**. The processor waits most
 
 ## 9. One-Glance Cheat Sheet (Before vs. After)
 
-| Area | Before (Standard LLM) | After (`vedic-llama.cpp`) | Proven Result (Real 3B / RTL) |
+| Area | Before (Standard LLM) | After (`vedic-llama.cpp` v1.1) | Proven Result (`10` Real Models `3B–70B` + RTL) |
 |---|---|---|---|
-| **Spikes / Outliers** | Giant spikes ruin compression | Zero-multiply FWHT smooths spikes | `4.52×` lower peak/RMS; `0.006%` FP16 PPL diff |
-| **16k KV Memory** | `1,792 MiB` (`f16`) | Base + offset (`kv_nq4_h` / `kv_nq2_h`) | **`476 MiB` (3.76×)** @ `8.51` PPL; **`252 MiB` (7.11×)** |
-| **Model Size & Speed** | `5.99 GiB` FP16 / `1.26 GiB` `Q2_K` (`81.7 t/s` GPU) | 16-elem *Nikhilam* `VQ2_H`/`VQ3_H` presets + native Metal GPU | **`1.12–1.23 GiB`** @ **`101.6–104.1 t/s` GPU** (+24–28% faster & lower PPL than `Q2_K`!) |
+| **Spikes / Outliers** | Giant spikes ruin compression | Zero-multiply FWHT smooths spikes | `4.52×` lower peak/RMS; **5/5 model families pass Identity Gate** (`|ΔPPL| <= 0.02`) |
+| **Long-Context KV Memory** | `f16` KV blows out 24 GB Mac on `14B @ 64k` | Base + offset (`kv_nq4_h` 3.76× / `kv_nq2_h` 7.11×) | **`<0.08` ΔPPL** on Llama-8B/Qwen3-8B/Mistral-7B; **14B @ 64k exact NIAH recall (`8.38 GiB` RSS, `0` swap)** & **128k fit (`8.64 GiB`)** |
+| **Model Size & GPU Speed** | `Q2_K` slow & lossy; **32B `Q4_K_M` Metal OOMs** on 24 GB Mac | 16-elem *Nikhilam* `VQ2_H`/`VQ3_H` presets + native Metal GPU | **`+25.4%` to `+42.8%` faster Metal decode than `Q2_K`** (`9/9` models, beats `Q4_K_M` speed too!); `laptop-16gb` beats/ties `Q2_K` PPL on `8/9` models; **32B @ 16k runs 100% on 24 GB Mac GPU**; **70B `ternary-native` fits in `15.06 GiB` (9.4×)** |
 | **Zero-ish FFN Work** | Reads 100% of `ffn_down` from RAM | Column strips (`VQ2_S`), skips 40% below `tau_l` | **1.76×** isolated kernel speedup, **40% DRAM skipped** |
 | **Token Drafting** | 1 token/pass or second draft model in RAM | Skip middle FFNs inside same model + batch check | **100% identical** greedy output, **0 extra RAM** |
 | **Silent Bit-Flips** | Unnoticed corruption | Higham-bounded row/col checksums + live fix | **100% healed**, **`0.0000` PPL drift** under 25% attack |

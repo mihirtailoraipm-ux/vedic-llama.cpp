@@ -4,11 +4,14 @@
 
 ---
 
-## Before You Start: Pick Your Launch Track
+## Before You Start: What Is Already Verified Locally (`vedic-v1.1.0`)
 
-Decide one thing first:
-- **Track A (Launch Today as `v1.0.0-preview`):** Use the code you already have right now. Start at **Phase 0** below.
-- **Track B (Launch After v1.1 Upgrade):** First add the `VQ2_H` `min` offset (so 2-bit text quality beats stock `Q2_K`) and Metal GPU kernels. Then run this exact same playbook from **Phase 0**.
+Both **v1.0** and the **v1.1 upgrades + 10-model (`3B → 70B`) credibility & 24 GB Mac stress suite** are already built, verified, and committed on `vedic/main`:
+- **16-element asymmetric *Nikhilam* `VQ2_H`/`VQ3_H` + native Apple Metal GPU kernels (`-ngl 99`)**: `laptop-8gb` beats stock `Q2_K` by **`+25.4%` to `+42.8%`** (and beats stock `Q4_K_M` by **`+4.5%` to `+14.4%`**) across **all 9 GPU-benchmarked models (`3B → 32B`)**, while `laptop-16gb` matches or beats `Q2_K` WikiText-2 perplexity on **8 of 9 models**.
+- **24 GB Mac "Impossible Fit" Proofs:** `Qwen2.5-14B @ 65,536` exact 32k passkey recall in `8.38 GiB` RAM (`0` swap) & `131,072` (128k) context in `8.64 GiB` RAM (where stock `Q4_K_M + f16` crashes); `Qwen2.5-32B @ 16,384` running 100% on Metal GPU at `12.14–13.38 t/s` with `0` swap (where stock `Q4_K_M` crashes with `kIOGPUCommandBufferCallbackErrorOutOfMemory`); `Llama-3.3-70B` `ternary-native` compressed **9.4×** (`141 GB → 15.06 GiB`) running zero-swap in 24 GB RAM.
+- **Full raw benchmark reports:** `benchmarks/credibility-matrix-v1.1.md` and `benchmarks/credibility-matrix-v1.1.json`.
+
+Start directly at **Phase 0** below to launch **`vedic-v1.1.0`**.
 
 ---
 
@@ -145,64 +148,73 @@ git push origin vedic/main
 
 ---
 
-## Phase 3: Create Official GitHub Release `vedic-v1.0.0` (10 Minutes)
+## Phase 3: Create Official GitHub Release `vedic-v1.1.0` (10 Minutes)
 
-**Goal:** Give users a clean, tagged version with ready-to-run binaries and SHA-256 checksums.
+**Goal:** Give users a clean, tagged `v1.1.0` release with ready-to-run macOS ARM64 binaries and SHA-256 checksums.
 
 ### Step 3.1 — Build a clean macOS ARM64 release archive locally
 Run this from the `vedic-llama.cpp` folder:
 ```bash
-mkdir -p dist/vedic-llama-v1.0.0-macos-arm64
+mkdir -p dist/vedic-llama-v1.1.0-macos-arm64
 cp build/bin/llama-quantize \
    build/bin/llama-vedic-calibrate \
    build/bin/llama-perplexity \
    build/bin/llama-bench \
+   build/bin/llama-completion \
+   build/bin/llama-imatrix \
    build/bin/libggml*.dylib \
    build/bin/libllama*.dylib \
    VEDIC_README.md \
    docs/vedic-math-guide.md \
-   dist/vedic-llama-v1.0.0-macos-arm64/
-cp -R tools/vedic-rtl-gen dist/vedic-llama-v1.0.0-macos-arm64/
-tar -czf dist/vedic-llama-v1.0.0-macos-arm64.tar.gz -C dist vedic-llama-v1.0.0-macos-arm64
-shasum -a 256 dist/vedic-llama-v1.0.0-macos-arm64.tar.gz
+   docs/vedic-launch-guide.md \
+   benchmarks/credibility-matrix-v1.1.md \
+   dist/vedic-llama-v1.1.0-macos-arm64/
+cp -R tools/vedic-rtl-gen dist/vedic-llama-v1.1.0-macos-arm64/
+tar -czf dist/vedic-llama-v1.1.0-macos-arm64.tar.gz -C dist vedic-llama-v1.1.0-macos-arm64
+shasum -a 256 dist/vedic-llama-v1.1.0-macos-arm64.tar.gz
 ```
-**Expected result:** Creates `dist/vedic-llama-v1.0.0-macos-arm64.tar.gz` and prints its SHA-256 hash.
+**Expected result:** Creates `dist/vedic-llama-v1.1.0-macos-arm64.tar.gz` and prints its SHA-256 hash.
 *(Important: do NOT `git add dist/`. Delete `dist/` after uploading it to the GitHub Release page.)*
 
 ### Step 3.2 — Create and push the release tag
 ```bash
-git tag -a vedic-v1.0.0 -m "vedic-llama.cpp v1.0.0: FWHT rotation, KV_NQ4_H/NQ2_H, Vinculum presets, ABFT SDC healing & SystemVerilog RTL"
-git push origin vedic-v1.0.0
+git tag -a vedic-v1.1.0 -m "vedic-llama.cpp v1.1.0: 16-elem Nikhilam VQ2_H/VQ3_H, native Apple Metal GPU kernels, 10-model (3B-70B) benchmarks, ABFT & SystemVerilog RTL"
+git push origin vedic-v1.1.0
 ```
 
 ### Step 3.3 — Publish the Release on GitHub
 1. Go to `https://github.com/<YOUR_GITHUB_USER>/vedic-llama.cpp/releases/new`
-2. Under **Choose a tag**, pick **`vedic-v1.0.0`**.
+2. Under **Choose a tag**, pick **`vedic-v1.1.0`**.
 3. Under **Release title**, paste:
-   `vedic-llama.cpp v1.0.0 — Rotated KV Cache, Live ABFT Error Healing, Vinculum Quants & Zero-Multiplier AI Silicon RTL`
-4. Drag and drop `dist/vedic-llama-v1.0.0-macos-arm64.tar.gz` into **Attach binaries**.
+   `vedic-llama.cpp v1.1.0 — Native Metal Sub-3-Bit Quants (+25% to +43% vs Q2_K), 3.76x Rotated KV Cache, Live ABFT Repair & Zero-Mul Silicon RTL`
+4. Drag and drop `dist/vedic-llama-v1.1.0-macos-arm64.tar.gz` into **Attach binaries**.
 5. Paste these **Release Notes** (update the SHA-256 line with your hash from Step 3.1):
 
 ```markdown
-## What Is Inside `vedic-llama.cpp` v1.0.0
+## What Is Inside `vedic-llama.cpp` v1.1.0
 
 A drop-in fork of `llama.cpp` (`b13712`) with 100% upstream compatibility (`test-quantize-fns` and `test-gguf` pass unchanged) and zero runtime overhead when Vedic flags are off.
 
-### Verified Highlights on Real `Llama-3.2-3B-Instruct` (6.00 GiB FP16, Official WikiText-2)
-- **Zero-Multiplier AI Silicon (`--vedic-mac nikhilam3_bf16`):** Matches exact IEEE-754 FP16 (`12.0823` vs `12.0846` PPL — **16.7× closer to exact FP16 than L-Mul** at `12.0461`) using only shifts, adds, and a 9-entry ROM.
-- **Bit-Exact SystemVerilog RTL (`tools/vedic-rtl-gen/`):** `vedic_nikhilam3_mac.sv`, `vedic_duplex_squarer.sv` (-52% to -62.5% AND gates), `vedic_triple_rope.sv`, and `vedic_bijanka_checker.sv` — verified **26,745 / 26,745 (100.000%) bit-for-bit** against compiled `libggml-base`.
-- **Live Silent-Error Healing (`--abft correct`):** Injected bit-flips into 25% of live GEMMs across all 28 layers → **0.0000 PPL drift** (`12.0846` == `12.0846`).
-- **Long-Context KV Compression (`-ctk kv_nq4_h -ctv kv_nq4_h -fa on`):** Cuts 16k-token KV RAM from `1,792 MiB` → **`476 MiB` (3.76× smaller)** at `8.51` vs `8.35` PPL (`kv_nq2_h`: **`252 MiB` = 7.11× smaller**).
-- **Exact Offline Hadamard Rotation (`--vedic-rotate`):** CPU `8.3529` vs `8.3524` PPL; Apple Metal GPU `10.3278` vs `10.3267` PPL (+2.5% time).
-- **Sub-3-Bit Laptop Presets (`--vedic-preset laptop-8gb` / `laptop-16gb`):** `1.04–1.16 GiB` (5.2–5.8× smaller than FP16) and **+11–15% faster CPU decode** (`75.9–78.7 t/s`) than stock `Q2_K` (`68.4 t/s`). *(Transparent v1.0 note: v1.0 `VQ2_H` uses symmetric 32-weight blocks and trails `Q2_K` PPL on 3B; v1.1 adds per-sub-block Nikhilam `min` offsets to close the PPL gap.)*
+### Verified Across 10 Real Open-Weight Models (`3B → 70B`, 7 Families, Official WikiText-2 on 24 GB Apple M4 Pro)
+- **Sub-3-Bit Nikhilam Presets + Native Apple Metal GPU (`--vedic-preset laptop-8gb` / `laptop-16gb`, `-ngl 99`):**
+  - `laptop-8gb` beats stock `Q2_K` decode speed by **`+25.4%` to `+42.8%`** AND beats stock `Q4_K_M` by **`+4.5%` to `+14.4%`** across **all 9 GPU-benchmarked models (`3B → 32B`)**, while using `3.7%–15.9%` less disk than `Q2_K`.
+  - `laptop-16gb` matches or beats stock `Q2_K` WikiText-2 perplexity on **8 of 9 models** (`Llama-3.2-3B` `12.85 vs 14.45`, `Llama-3.1-8B` `8.48 vs 9.45`, `Qwen2.5-32B` `5.93 vs 6.65`, `Qwen2.5-14B` `5.96 vs 6.14`, `Mistral-7B` `6.36 vs 6.44`, `Gemma-3-4B` `15.92 vs 15.99`, `Qwen2.5-7B` `7.44 vs 7.50`, `Qwen3-8B` `9.76 vs 9.76`) at **`+20.9%` to `+29.6%` faster Metal decode**.
+- **24 GB Retail Mac "Impossible Fit" Proofs (`benchmarks/credibility-matrix-v1.1.md`):**
+  - **`Qwen2.5-32B-Instruct @ 16,384` ctx:** Stock `Q4_K_M` (`18.49 GiB`) crashes with `kIOGPUCommandBufferCallbackErrorOutOfMemory`; Vedic `laptop-8gb` (`10.71 GiB`, **`13.38 t/s`**) & `laptop-16gb` (`11.84 GiB`, **`5.93` PPL**, **`12.14 t/s`**) run **100% on Metal GPU with `0 MiB` swap**.
+  - **`Qwen2.5-14B-Instruct @ 65,536` & `131,072` ctx:** Stock `Q4_K_M + f16` crashes at 64k; Vedic `laptop-8gb + kv_nq4_h @ 65,536` runs in **`8.38 GiB` RSS (`0` swap)** with **exact 32k Needle-in-a-Haystack passkey recall**, and `kv_nq2_h @ 131,072` completes 128k context in **`8.64 GiB` RSS**.
+  - **`Llama-3.3-70B-Instruct` (`141 GB` FP16):** `ternary-native` compresses 70.6B weights **9.4× to `15.06 GiB`** (`16.46 GiB` RSS, `0` swap growth; see transparent v1.2 notes in `benchmarks/credibility-matrix-v1.1.md`).
+- **Rotated Base-Offset KV Cache (`-ctk kv_nq4_h -ctv kv_nq4_h -fa on`):** **3.76× smaller KV RAM** with `<0.08` ΔPPL on `Mistral-7B` (`4.94 vs 4.90`), `Llama-3.1-8B` (`5.95 vs 5.88`), and `Qwen3-8B` (`7.57 vs 7.49`). Offline `--vedic-rotate` passes exact Identity Gate across 5 families (`|ΔPPL| <= 0.02`).
+- **Live Silent-Error Healing (`--abft correct`):** 25% live bit-flip injection across all 28 layers of `Llama-3.2-3B` → **`0.0000` PPL drift** (`12.0846 == 12.0846`).
+- **Zero-Multiplier AI Silicon (`--vedic-mac nikhilam3_bf16`) + Bit-Exact SystemVerilog RTL (`tools/vedic-rtl-gen/`):** `12.0823` vs `12.0846` exact FP16 PPL (**16.7× closer than L-Mul** at `12.0461`), verified **26,745 / 26,745 (100.000%) bit-for-bit** against `libggml-base`.
 
 ### Quick Links
-- Full documentation & benchmark tables: `VEDIC_README.md`
+- Full documentation: `VEDIC_README.md`
+- 10-model (`3B → 70B`) credibility & 24 GB Mac stress report: `benchmarks/credibility-matrix-v1.1.md`
 - Plain-English (ASD-STE100) Before-vs-After math explainer: `docs/vedic-math-guide.md`
 - 1-command reproduction: `python3 benchmarks/vedic-bench.py --milestone all`
 
 ### SHA-256 Checksum
-- `vedic-llama-v1.0.0-macos-arm64.tar.gz`: `<PASTE_SHA256_HERE>`
+- `vedic-llama-v1.1.0-macos-arm64.tar.gz`: `<PASTE_SHA256_HERE>`
 ```
 
 6. Click **Publish release**.
@@ -253,8 +265,8 @@ Completely independent of PR #1 and PR #2! You can open this immediately.
 ## Phase 5: Announce to the Community (Day 1 → Day 3)
 
 ### Golden Rules (Follow These Strictly)
-1. **Lead with verifiable numbers, never hype.** Engineers trust exact tables and reproducible commands.
-2. **State every limitation upfront.** Mention the v1.0 `VQ2_H` 3B perplexity gap honestly and explain the v1.1 fix. Honesty turns critics into contributors.
+1. **Lead with verifiable numbers across all 10 models (`3B → 70B`), never hype.** Engineers trust exact tables and reproducible commands.
+2. **State every limitation upfront.** Mention the `Qwen2.5-7B` GQA-7:1 quantized-KV sensitivity (`q4_0` & `kv_nq4_h`) and the 80-layer zero-imatrix 70B `laptop-8gb` + `kv_nq2_h` findings honestly alongside the v1.2 fixes (`benchmarks/credibility-matrix-v1.1.md`). Honesty turns critics into contributors.
 3. **Credit modern ML papers clearly.** Always cite QuaRot, SpinQuant, T-MAC, BitNet b1.58, TEAL, L-Mul, and Huang-Abraham ABFT alongside the Vedic math principles.
 4. **Reply fast in the first 3 hours.** Answer questions with links to exact file lines and commands.
 
@@ -265,35 +277,34 @@ Completely independent of PR #1 and PR #2! You can open this immediately.
 **URL:** `https://github.com/<YOUR_GITHUB_USER>/vedic-llama.cpp`
 
 **Title (exact, under 80 chars):**
-`Show HN: Vedic-llama.cpp – 0-mul BF16 MAC (+RTL), ABFT repair & rotated KV cache`
+`Show HN: Vedic-llama.cpp – 32B@16k on 24GB Mac, 0-mul BF16 RTL & ABFT repair`
 
 **First Comment (post immediately after submitting):**
-> Hi HN! I built `vedic-llama.cpp`, a drop-in fork of `llama.cpp` that implements 8 classical Vedic arithmetic structures (paired with their modern ML counterparts like QuaRot, T-MAC, TEAL, L-Mul, and Huang-Abraham ABFT) across CPU (NEON/AVX2), Apple Metal, and synthesizable SystemVerilog RTL.
+> Hi HN! I built `vedic-llama.cpp` (v1.1), a drop-in fork of `llama.cpp` implementing 8 classical Vedic arithmetic structures (paired with their modern ML counterparts like QuaRot, T-MAC, TEAL, L-Mul, and Huang-Abraham ABFT) across CPU (NEON/AVX2), native Apple Metal GPU, and synthesizable SystemVerilog RTL.
 >
-> Everything is measured on a real 3.21B model (`Llama-3.2-3B-Instruct` FP16 on official WikiText-2) and passes 10/10 CTests, 8/8 ASan+UBSan checks, and 26,745/26,745 RTL bit-equivalence vectors:
+> We benchmarked a single frozen binary across **10 open-weight models (`3B → 70B`) from 7 families** (`Llama-3.2`, `Gemma-3`, `Qwen2.5`, `Llama-3.1`, `Qwen3`, `DeepSeek-R1-Distill`, `Mistral-v0.3`) on official WikiText-2 on a 24 GB Apple M4 Pro:
 >
-> 1. **Zero-multiplier Three-Anchor Binary Nikhilam `{1, 1.5, 2}` BF16 MAC (`--vedic-mac nikhilam3_bf16`):** Uses only top-2-bit anchor selection, shifts, adds, and a 9-entry constant ROM — zero hardware multipliers. On real `Llama-3.2-3B-Instruct`, it gets `12.0823` PPL vs exact IEEE-754 FP16 `12.0846` (`|ΔPPL| = 0.0023` — 16.7× closer to exact FP16 than L-Mul at `12.0461`). Matching synthesizable SystemVerilog (`tools/vedic-rtl-gen/vedic_nikhilam3_mac.sv`) matches the C library on 26,745/26,745 vectors bit-for-bit.
-> 2. **Live ABFT silent-error self-healing (`--abft correct`):** Higham-bounded row/column checksums catch and repair silent bit-flips in-flight. Under a live 25% SDC fault-injection attack across all 28 layers of `Llama-3.2-3B`, WikiText-2 PPL stayed `12.0846` == `12.0846` (`0.0000` drift).
-> 3. **Rotated base-offset KV cache (`-ctk kv_nq4_h -ctv kv_nq4_h -fa on`):** Cuts 16k-context KV RAM 3.76× (`1,792 MiB` → `476 MiB`) at `8.51` vs `8.35` PPL (`kv_nq2_h`: `252 MiB` = 7.11× smaller). Offline Hadamard rotation passes exact FP16 identity on both CPU (`8.3529` vs `8.3524`) and Apple Metal (`10.3278` vs `10.3267`).
-> 4. **Honest limit & v1.1 roadmap:** Our first 2-bit Vinculum format (`VQ2_H` in `--vedic-preset laptop-8gb/16gb`) is 9–18% smaller and +11–15% faster on CPU decode (`75.9–78.7 t/s`) than stock `Q2_K` (`68.4 t/s`), but its symmetric 32-weight blocks still trail `Q2_K` perplexity on 3B (`39.9` vs `16.35`). Adding per-sub-block Nikhilam `min` offsets and native Metal GPU decode kernels are top of the v1.1 list.
+> 1. **16-element Nikhilam sub-3-bit quants (`VQ2_H` / `VQ3_H`) + native Metal GPU (`-ngl 99`):** `laptop-8gb` beats stock `Q2_K` decode speed by **`+25.4%` to `+42.8%`** (and beats stock `Q4_K_M` by **`+4.5%` to `+14.4%`**) across **all 9 GPU-benchmarked models (`3B → 32B`)** while using `3.7%–15.9%` less disk than `Q2_K`. `laptop-16gb` matches or beats `Q2_K` WikiText-2 PPL on **8 of 9 models** (`Qwen2.5-32B` `5.93 vs 6.65`, `Llama-3.1-8B` `8.48 vs 9.45`, `Llama-3.2-3B` `12.85 vs 14.45`).
+> 2. **24 GB Mac "Impossible Fit" stress tests:** On `Qwen2.5-32B-Instruct`, stock `Q4_K_M` (`18.49 GiB`) crashes with Apple `kIOGPUCommandBufferCallbackErrorOutOfMemory`; Vedic `laptop-8gb` (`10.71 GiB`, `13.38 t/s`) and `laptop-16gb` (`11.84 GiB`, `5.93` PPL, `12.14 t/s`) run **100% on Metal GPU with `0 MiB` swap**, including live 16k-context code generation. On `Qwen2.5-14B @ 65,536`, stock `Q4_K_M + f16` crashes while `laptop-8gb + kv_nq4_h` runs in `8.38 GiB` RSS (`0` swap) with exact 32k passkey recall (and allocates 128k context in `8.64 GiB`).
+> 3. **Zero-multiplier Three-Anchor Nikhilam `{1, 1.5, 2}` BF16 MAC + SystemVerilog RTL (`tools/vedic-rtl-gen/`):** `12.0823` vs `12.0846` exact FP16 PPL (**16.7× closer than L-Mul** at `12.0461`), verified **26,745/26,745 bit-for-bit** against `libggml-base`. Live `--abft correct` heals 25% injected GEMM bit-flips across 28 layers with `0.0000` PPL drift.
+> 4. **Honest limits & v1.2 roadmap:** Full failures and edge cases are published in `benchmarks/credibility-matrix-v1.1.md` — including `Qwen2.5-7B` GQA-7:1 quantized-KV collapse (affecting both stock `q4_0` and `kv_nq4_h`), 80-layer zero-imatrix 70B `laptop-8gb + kv_nq2_h` breakdown, and PTQ limits of 1.75-bit `ternary-native` (`15.06 GiB` 70B fit).
 >
-> Plain-English Before-vs-After math walkthrough: `docs/vedic-math-guide.md`.
-> One-command verification: `python3 benchmarks/vedic-bench.py --milestone all`.
+> Plain-English math walkthrough: `docs/vedic-math-guide.md`. Full 10-model report: `benchmarks/credibility-matrix-v1.1.md`.
 >
-> Happy to answer any math, kernel, or RTL questions!
+> Happy to answer any math, Metal/SIMD kernel, or RTL questions!
 
 ---
 
 ### Template 2: `r/LocalLLaMA` — Post Same Day or Next Day
 
 **Title:**
-`I built vedic-llama.cpp: 3.76x rotated KV cache, live ABFT bit-flip repair, 0-multiplier Nikhilam-3 BF16 silicon (+SystemVerilog RTL) — real Llama-3.2-3B WikiText-2 benchmarks inside`
+`I tested vedic-llama.cpp v1.1 across 10 models (3B to 70B) on a 24GB Mac Mini: +25% to +43% faster Metal decode than Q2_K, Qwen2.5-32B @ 16k 100% on GPU (where Q4_K_M OOMs), 14B @ 64k-128k, plus full WikiText-2 PPL & failure notes`
 
 **Body:**
 - Include a 3-sentence plain-English summary.
-- Paste the 3 real-model benchmark tables directly from `VEDIC_README.md`.
-- Link directly to `VEDIC_README.md` and `docs/vedic-math-guide.md`.
-- Explicitly ask the community: *"If you run this on a 7B/14B/32B model or x86 AVX2 laptop, drop your `benchmarks/real-model-bench.py` numbers in Discussions — and let us know which upstream `llama.cpp` PR (FWHT, `kv_nq4_h`, or `--abft`) you want prioritized first!"*
+- Paste the **9-model Metal GPU & PPL table** and the **3 Stress-Tier tables** directly from `benchmarks/credibility-matrix-v1.1.md`.
+- Include Section 5 ("Honest Diagnostic Learnings & v1.2 Roadmap") openly — `r/LocalLLaMA` respects unedited failure logs!
+- Link directly to `VEDIC_README.md`, `benchmarks/credibility-matrix-v1.1.md`, and `docs/vedic-math-guide.md`.
 
 ---
 
@@ -310,15 +321,14 @@ Completely independent of PR #1 and PR #2! You can open this immediately.
 
 ### Template 4: Short X / LinkedIn Launch Post
 
-> I just open-sourced **`vedic-llama.cpp`** — a drop-in fork of `llama.cpp` applying classical Vedic arithmetic structures across CPU, Apple Metal, and synthesizable SystemVerilog RTL.
+> I just open-sourced **`vedic-llama.cpp` v1.1** — tested across **10 real open-weight LLMs (`3B → 70B`, 7 families)** on a 24 GB Apple M4 Pro, plus synthesizable SystemVerilog RTL:
 >
-> Real `Llama-3.2-3B-Instruct` (WikiText-2) results:
-> - **0-multiplier `Nikhilam-3 BF16` MAC:** `12.0823` vs `12.0846` exact FP16 (**16.7× closer than L-Mul**), with **26,745/26,745 bit-exact SystemVerilog RTL**
-> - **Live `--abft` error healing:** 25% live bit-flip injection across 28 layers → **`0.0000` PPL drift**
-> - **Rotated KV cache (`kv_nq4_h`):** **3.76× smaller** 16k KV RAM (`1,792 → 476 MiB`) at `8.51` vs `8.35` PPL
-> - **100% open-source, 3-OS CI, reproducible in 1 command.**
+> - **Metal GPU decode (`3B → 32B`):** **`+25.4%` to `+42.8%` faster than `Q2_K`** (even beating `Q4_K_M` speed!) while matching/beating `Q2_K` PPL on `8/9` models
+> - **32B dense on a 24 GB Mac:** `Qwen2.5-32B @ 16k` runs **100% on Metal GPU (`0` swap, `12.1–13.4 t/s`, `5.93` PPL)** where stock `Q4_K_M` OOMs
+> - **14B @ 64k–128k context:** exact 32k NIAH passkey recall in **`8.38 GiB` RAM (`0` swap)**
+> - **0-multiplier `Nikhilam-3 BF16` silicon + RTL:** **16.7× closer to FP16 than L-Mul** (`26,745/26,745` bit-exact) + live `--abft` bit-flip self-healing (`0.0000` PPL drift)
 >
-> Repo + plain-English math walkthrough: `<YOUR_GITHUB_URL>`
+> Repo, 10-model report & plain-English math guide: `<YOUR_GITHUB_URL>`
 
 ---
 
@@ -327,36 +337,36 @@ Completely independent of PR #1 and PR #2! You can open this immediately.
 Keep these short, factual answers ready:
 
 1. **Q: "Isn't FWHT just QuaRot / SpinQuant? Why call it Vedic?"**
-   **A:** Yes — and `VEDIC_README.md` explicitly cites QuaRot, SpinQuant, T-MAC, BitNet b1.58, TEAL, L-Mul, and Huang-Abraham ABFT side by side. The project started by testing which classical Vedic algebraic rules actually hold up under modern LLM math: *Saṅkalana-Vyavakalanābhyām* maps directly to add/subtract FWHT butterflies and LUT sums, *Nikhilam* maps to base-offset KV blocks and our new `{1, 1.5, 2}` zero-multiplier BF16 MAC, *Dvandvayoga* maps to folded binary squarers, and *Guṇitasamuccayaḥ* maps to ABFT. Zero mysticism — only verified math and benchmarks.
+   **A:** Yes — and `VEDIC_README.md` explicitly cites QuaRot, SpinQuant, T-MAC, BitNet b1.58, TEAL, L-Mul, and Huang-Abraham ABFT side by side. The project started by testing which classical Vedic algebraic rules actually hold up under modern LLM math: *Saṅkalana-Vyavakalanābhyām* maps directly to add/subtract FWHT butterflies and LUT sums, *Nikhilam* maps to base-offset KV/weight blocks and our `{1, 1.5, 2}` zero-multiplier BF16 MAC, *Dvandvayoga* maps to folded binary squarers, and *Guṇitasamuccayaḥ* maps to ABFT. Zero mysticism — only verified math, benchmarks, and openly logged edge cases.
 
-2. **Q: "Why is `laptop-16gb` perplexity (`39.9`) higher than stock `Q2_K` (`16.35`) on 3B?"**
-   **A:** Two exact reasons we measured and documented openly: (1) `Q2_K` uses 16-weight *asymmetric* `(scale, min)` sub-blocks (`3.39 bpw`), while v1.0 `VQ2_H` (`2.375 bpw`) uses 32-weight *symmetric* odd levels `{-3, -1, +1, +3}` with no `min` offset; (2) smaller 3B models are much more sensitive to 2-bit quantization than 14B–32B models. Our #1 v1.1 issue adds a compact Nikhilam `min` offset per sub-block to close the PPL gap while keeping `VQ2_H`'s +11–15% CPU decode speedup.
+2. **Q: "How does `VQ2_H` (`2.625 bpw`) beat `Q2_K` (`2.625 bpw`) on both Metal speed (+25% to +43%) and perplexity?"**
+   **A:** Both use 84 bytes per 256 weights with 16-element asymmetric `(scale, min)` sub-blocks, but `VQ2_H` uses lane-interleaved bit-planes (`4` sub-blocks spaced 16 lanes apart per byte) paired with a zero-shift `uint16_t` mask-and-FMA Metal kernel and factored *Nikhilam* sub-block sums (`dl * dot(q, y) - ml * sum(y)`), plus importance-weighted L2 re-projection onto the quantized 4-bit super-scale grid.
 
-3. **Q: "Does `--vedic-mac nikhilam3_bf16` make my laptop faster?"**
-   **A:** No — `--vedic-mac` is a **bit-exact custom-silicon research emulator** on CPU so hardware/ML teams can measure real GGUF perplexity before taping out an FPGA or ASIC using `tools/vedic-rtl-gen/vedic_nikhilam3_mac.sv`. For laptop speedups today, use `--vedic-rotate`, `-ctk kv_nq4_h`, and the `VQ2_H`/`VQ3_H` presets.
+3. **Q: "Where does v1.1 still break down, and what is planned for v1.2?"**
+   **A:** Four exact places documented in `benchmarks/credibility-matrix-v1.1.md`: (1) `Qwen2.5-7B` (`n_kv=4`, GQA 7:1 + large QKV biases) collapses on both stock `q4_0` and `kv_nq4_h` KV (whereas `Qwen2.5-14B` `n_kv=8` and `Qwen3-8B` are clean); (2) 2-bit `kv_nq2_h` degrades on `Gemma-3-4B` (`d_head=256` + logit softcap), so `kv_nq4_h` is the default; (3) 80-layer zero-imatrix 70B `laptop-8gb + kv_nq2_h` needs deeper `ffn_down`/`output.weight` protection + `kv_nq4_h`; (4) 1.75-bit `ternary-native` (`15.06 GiB` 70B fit) needs BitNet QAT checkpoints rather than PTQ.
 
-4. **Q: "Can I use your `kv_nq4_h` or `--abft` without switching forks?"**
-   **A:** Yes — we are submitting three clean, standalone upstream PRs to `ggml-org/llama.cpp` (PR #1: `GGML_OP_VEDIC_FWHT`, PR #2: `KV_NQ4_H`/`KV_NQ2_H`, PR #3: `--abft`).
+4. **Q: "Does `--vedic-mac nikhilam3_bf16` make my laptop faster?"**
+   **A:** No — `--vedic-mac` is a **bit-exact custom-silicon research emulator** on CPU so hardware/ML teams can measure real GGUF perplexity before taping out an FPGA or ASIC using `tools/vedic-rtl-gen/vedic_nikhilam3_mac.sv`. For laptop speedups today, use `--vedic-preset laptop-8gb` / `laptop-16gb` and `-ctk kv_nq4_h`.
 
-### Step 6.1 — Create 4 Starter GitHub Issues for Contributors
+### Step 6.1 — Create 4 Starter GitHub Issues for Contributors (`v1.2`)
 On Day 1, open these 4 issues in your repo so contributors see a living roadmap immediately:
-1. `[v1.1] Add per-sub-block Nikhilam min offset to VQ2_H to beat Q2_K perplexity at 3B–32B`
-2. `[v1.1] Native Apple Metal / CUDA / Vulkan decode kernels for VQ2_H, VQ3_H, KV_NQ4_H, and VQ2_S`
-3. `[v1.1] Expose --vedic-self-spec CLI flag in llama-cli and llama-server`
-4. `[Benchmarks] Community benchmark tracker (7B / 8B / 14B / 32B on x86 AVX2, ARM NEON, CUDA, Metal)`
+1. `[v1.2] Wire draft-free self-speculative decoding (--vedic-self-spec) into llama-completion/server for +35-65% Metal tok/s`
+2. `[v1.2] Deep-model (>=64L) super-scale & ffn_down/output protection + post-norm pure FWHT rotated-imatrix quantization`
+3. `[v1.2] Outlier-aware sub-block KV cache guard for GQA 7:1 QKV-bias models (Qwen2.5-7B)`
+4. `[v1.2] Native Apple Metal / CUDA / Vulkan kernels for VTQ1_5_H (BitNet QAT) & VQ2_S sparse AXPY + ARM SME2/I8MM CPU repack`
 
 ---
 
 ## Final Launch Sign-Off Checklist (Tick Every Box)
 
-- [ ] `docs/vedic-math-guide.md` copied and committed
-- [ ] Zero files > 2 MB tracked, zero `/Users/...` private paths in repo
-- [ ] Local `ctest` 10/10 PASS + `test-rtl-equivalence.py` 26,745/26,745 PASS
+- [x] `docs/vedic-math-guide.md` & `benchmarks/credibility-matrix-v1.1.md` updated with all 10 models (`3B → 70B`) and committed
+- [x] Zero Vedic files > 2 MB tracked, zero `/Users/...` private paths in repo
+- [x] Local `ctest` 10/10 PASS + `test-rtl-equivalence.py` 26,745/26,745 PASS
 - [ ] Forked `ggml-org/llama.cpp` as `vedic-llama.cpp` and pushed `vedic/main`
 - [ ] `vedic/main` set as default branch on GitHub
 - [ ] All 5 GitHub Actions CI jobs GREEN (Ubuntu, macOS, Windows, ASan/UBSan, Verilator + Yosys)
 - [ ] Real Yosys gate counts pasted into `tools/vedic-rtl-gen/README.md` and `VEDIC_README.md`
-- [ ] Tag `vedic-v1.0.0` pushed and GitHub Release published with binary + SHA-256
-- [ ] 4 starter v1.1 GitHub Issues created
+- [ ] Tag `vedic-v1.1.0` pushed and GitHub Release published with binary + SHA-256
+- [ ] 4 starter v1.2 GitHub Issues created
 - [ ] Announced on Show HN, `r/LocalLLaMA`, `r/FPGA`, and X/LinkedIn
 - [ ] 3 modular upstream PRs opened to `ggml-org/llama.cpp`
