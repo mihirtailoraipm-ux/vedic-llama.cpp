@@ -4,6 +4,8 @@
 
 Built on upstream `ggml-org/llama.cpp` (`b13712`) with **100% backward compatibility** (`test-quantize-fns` and `test-gguf` pass unchanged) and zero overhead when Vedic flags are off.
 
+> **Plain-English Guide (ASD-STE100):** New to these math methods? Read [docs/vedic-math-guide.md](docs/vedic-math-guide.md) for a step-by-step before-vs-after explanation with hand examples. Ready to fork and publish? See [docs/vedic-launch-guide.md](docs/vedic-launch-guide.md).
+
 ---
 
 ## Plain-English Summary (What This Gives You)
@@ -105,7 +107,7 @@ cmake --build build -j --target \
 
 ## Verified Benchmark Results (`Apple M4 Pro`, 12 cores, 24 GiB RAM, `macOS arm64`)
 
-All numbers below are directly measured by `python3 benchmarks/vedic-bench.py --milestone all` (full output in [benchmarks/report_v1.md](benchmarks/report_v1.md)):
+All numbers below are directly measured by `python3 benchmarks/vedic-bench.py --milestone all` (full output in [benchmarks/report-v1.md](benchmarks/report-v1.md)):
 
 ### Milestone 1 — Orthogonal FWHT & Rotated KV Cache
 | Metric | Measured Result | Reference / Baseline |
@@ -144,7 +146,7 @@ All numbers below are directly measured by `python3 benchmarks/vedic-bench.py --
 
 ## Real Open-Weight Model Benchmarks (`Llama-3.2-3B-Instruct` on Official WikiText-2)
 
-Measured on **`Apple M4 Pro`** (8 CPU threads `-ngl 0 -t 8`, plus Apple Metal `-ngl 99` where noted) using official `bartowski/Llama-3.2-3B-Instruct-GGUF` (`6.00 GiB` FP16, 3.21B parameters, 28 layers) and official `wikitext-2-raw/wiki.test.raw` (with `wiki.train.raw` strictly disjoint for *Vilokanam* and `imatrix` calibration). Reproducible via [benchmarks/real-model-bench.py](benchmarks/real-model-bench.py); raw measurements in [benchmarks/real_model_report.json](benchmarks/real_model_report.json).
+Measured on **`Apple M4 Pro`** (8 CPU threads `-ngl 0 -t 8`, plus Apple Metal `-ngl 99` where noted) using official `bartowski/Llama-3.2-3B-Instruct-GGUF` (`6.00 GiB` FP16, 3.21B parameters, 28 layers) and official `wikitext-2-raw/wiki.test.raw` (with `wiki.train.raw` strictly disjoint for *Vilokanam* and `imatrix` calibration). Reproducible via [benchmarks/real-model-bench.py](benchmarks/real-model-bench.py); raw measurements in [benchmarks/llama-3.2-3b-wikitext2-report.json](benchmarks/llama-3.2-3b-wikitext2-report.json).
 
 ### 1. Milestone 1 — Offline Rotation Identity Gate & Long-Context KV Cache (`ctx = 2048`, 8 chunks = 16,384 tokens, `-fa on`)
 
@@ -197,7 +199,7 @@ Measured on **`Apple M4 Pro`** (8 CPU threads `-ngl 0 -t 8`, plus Apple Metal `-
 
 ```bash
 # Run full Milestone 1-3 + Upstream verification & regenerate report
-python3 benchmarks/vedic-bench.py --milestone all --markdown benchmarks/report_v1.md
+python3 benchmarks/vedic-bench.py --milestone all --markdown benchmarks/report-v1.md --json benchmarks/report-v1.json
 
 # Run CTest regression gate (all 10 C/C++ suites)
 ctest --test-dir build --output-on-failure -R "^(test-vedic-|test-quantize-fns$|test-gguf$)"

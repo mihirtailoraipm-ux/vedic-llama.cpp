@@ -67,9 +67,21 @@ def run_step(name: str, cmd: list[str], cwd: Path) -> dict:
     dt = time.perf_counter() - t0
     combined = (proc.stdout or "") + ("\n" + proc.stderr if proc.stderr else "")
     pass_lines = [ln.strip() for ln in combined.splitlines() if "[PASS]" in ln or "PASS" in ln or "PERF" in ln]
+    def rel_cmd(cmd_list: list[str]) -> str:
+        parts = []
+        root_str = str(REPO_ROOT) + os.sep
+        for tok in cmd_list:
+            if tok == sys.executable:
+                parts.append("python3")
+            elif tok.startswith(root_str):
+                parts.append(tok[len(root_str):])
+            else:
+                parts.append(tok)
+        return " ".join(parts)
+
     return {
         "name": name,
-        "cmd": " ".join(cmd),
+        "cmd": rel_cmd(cmd),
         "returncode": proc.returncode,
         "passed": proc.returncode == 0,
         "elapsed_s": round(dt, 3),

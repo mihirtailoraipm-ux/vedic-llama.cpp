@@ -1,6 +1,6 @@
 # `vedic-llama.cpp` Verification & Benchmark Report (Milestone: `all`)
 
-- **Generated:** 2026-12-25 20:47:59 UTC
+- **Generated:** 2026-12-26 05:03:13 UTC
 - **Hardware:** `Apple M4 Pro` (12 logical cores, 24.0 GiB RAM, `Darwin arm64`)
 - **Suite Status:** **11/11 PASSED**
 
@@ -8,21 +8,21 @@
 
 | Suite | Status | Runtime (s) | Key Verified Output |
 |---|---|---:|---|
-| `m1:test-vedic-math` | **PASS** | 0.097 | [PASS] Block size selection across all LLM dimensions; [PASS] Deterministic SplitMix64 signs (pos=2068/4096, layer_diff=2032/4096) |
-| `m1:test-vedic-quants` | **PASS** | 0.420 | [PASS] Struct sizes verified: KV_NQ4_H=68B (4.25 bpw), KV_NQ2_H=36B (2.25 bpw); [PASS] Adversarial edge cases (zero & constant blocks) |
-| `m1:test-vedic-ggml-op` | **PASS** | 0.055 | [PASS] 4-thread GGML_OP_VEDIC_FWHT round-trip (3072x8): max_err=4.77e-07; [PASS] End-to-End GGML Graph Attention Q*K^T SNR: |
-| `m1:test-vedic-e2e-m1` | **PASS** | 0.274 | [PASS] FP16 Identity Gate (untied, full rot):   max_diff=4.4814e-03, cos=0.99999910; [PASS] FP16 Identity Gate (untied, ADR-003 sp): max_... |
-| `m2:test-vedic-e2e-m2` | **PASS** | 0.562 | [PASS] Preset laptop-8gb    : 4.51 MiB (5.11x smaller than FP16, 1.51x smaller than Q4_K_M) \| cos=0.828005; [PASS] Preset laptop-16gb   ... |
-| `m3:test-vedic-abft` | **PASS** | 0.355 | [PASS] Clean GEMM stress test: 0 / 1000 false positives (0.00%); [PASS] SDC Fault Injection (1000 trials): detected=1000/1000 (100.0%), e... |
-| `m3:test-vedic-sim` | **PASS** | 0.014 | [PASS] Exhaustive 16,384 BF16 Significand Grid:; [PASS] RoPE Sweep [-4pi, +4pi] (10,001 angles): |
-| `m3:test-vedic-e2e-m3` | **PASS** | 0.127 | [PASS] Live ABFT In-Flight Repair (--abft=correct --abft-inject-sdc=1.0):; [PASS] Live Silicon MAC Emulation on Llama: |
-| `m3:test-rtl-equivalence` | **PASS** | 0.161 | [PASS] vedic_nikhilam3_bf16_mul: 26745/26745 (100.000%) BIT-FOR-BIT match vs libggml-base!; [PASS] vedic_duplex_squarer: exact on 256/256... |
-| `upstream:test-quantize-fns` | **PASS** | 14.089 |  |
-| `upstream:test-gguf` | **PASS** | 0.089 |  |
+| `m1:test-vedic-math` | **PASS** | 0.094 | [PASS] Block size selection across all LLM dimensions; [PASS] Deterministic SplitMix64 signs (pos=2068/4096, layer_diff=2032/4096) |
+| `m1:test-vedic-quants` | **PASS** | 0.429 | [PASS] Struct sizes verified: KV_NQ4_H=68B (4.25 bpw), KV_NQ2_H=36B (2.25 bpw); [PASS] Adversarial edge cases (zero & constant blocks) |
+| `m1:test-vedic-ggml-op` | **PASS** | 0.109 | [PASS] 4-thread GGML_OP_VEDIC_FWHT round-trip (3072x8): max_err=4.77e-07; [PASS] End-to-End GGML Graph Attention Q*K^T SNR: |
+| `m1:test-vedic-e2e-m1` | **PASS** | 0.249 | [PASS] FP16 Identity Gate (untied, full rot):   max_diff=4.4814e-03, cos=0.99999910; [PASS] FP16 Identity Gate (untied, ADR-003 sp): max_... |
+| `m2:test-vedic-e2e-m2` | **PASS** | 0.564 | [PASS] Preset laptop-8gb    : 4.51 MiB (5.11x smaller than FP16, 1.51x smaller than Q4_K_M) \| cos=0.826579; [PASS] Preset laptop-16gb   ... |
+| `m3:test-vedic-abft` | **PASS** | 0.356 | [PASS] Clean GEMM stress test: 0 / 1000 false positives (0.00%); [PASS] SDC Fault Injection (1000 trials): detected=1000/1000 (100.0%), e... |
+| `m3:test-vedic-sim` | **PASS** | 0.015 | [PASS] Exhaustive 16,384 BF16 Significand Grid:; [PASS] RoPE Sweep [-4pi, +4pi] (10,001 angles): |
+| `m3:test-vedic-e2e-m3` | **PASS** | 0.107 | [PASS] Live ABFT In-Flight Repair (--abft=correct --abft-inject-sdc=1.0):; [PASS] Live Silicon MAC Emulation on Llama: |
+| `m3:test-rtl-equivalence` | **PASS** | 0.164 | [PASS] vedic_nikhilam3_bf16_mul: 26745/26745 (100.000%) BIT-FOR-BIT match vs libggml-base!; [PASS] vedic_duplex_squarer: exact on 256/256... |
+| `upstream:test-quantize-fns` | **PASS** | 14.077 |  |
+| `upstream:test-gguf` | **PASS** | 0.203 |  |
 
 ## Detailed Highlights per Suite
 
-### `m1:test-vedic-math` (PASS, 0.097s)
+### `m1:test-vedic-math` (PASS, 0.094s)
 ```text
 === Stage 1A Test: vedic-math (Orthogonal Block-FWHT) ===
 [PASS] Block size selection across all LLM dimensions
@@ -30,11 +30,11 @@
 [PASS] SIMD (NEON/AVX2) == Scalar reference across B=2..512 (max_diff < 1e-5)
 [PASS] All 4 algebraic invariants verified across d=64..14336 (incl. 3072, 5120, 13824, 14336)
 [PASS] Outlier peak/RMS ratio: 13.48x -> 2.99x (4.52x suppression)
-[BENCH] FWHT d=4096 (B=256): 1.802 us/vec (effective 18.2 GB/s)
+[BENCH] FWHT d=4096 (B=256): 1.674 us/vec (effective 19.6 GB/s)
 ALL vedic-math TESTS PASSED!
 ```
 
-### `m1:test-vedic-quants` (PASS, 0.420s)
+### `m1:test-vedic-quants` (PASS, 0.429s)
 ```text
 === Stage 1A Test: vedic-quants (KV_NQ4_H & KV_NQ2_H) ===
 [PASS] Struct sizes verified: KV_NQ4_H=68B (4.25 bpw), KV_NQ2_H=36B (2.25 bpw)
@@ -49,13 +49,13 @@ ALL vedic-math TESTS PASSED!
 [PASS] Bijection exact round-trips: VQ2_H=0.00e+00, VQ3_H=0.00e+00, VTQ1_5_H=0.00e+00
 [PASS] Overflow-safe 16-entry int8 LUT bounds ([-124,+124]) & negation symmetry verified
 [PASS] imatrix weighted VQ2_H: weighted MSE 387.7760 -> 35.7816 (10.84x lower!)
-[PASS] 16-row 0-mul LUT-GEMV vs Q8_K Nikhilam SDOT SNR: VQ2_H=32.65 dB, VQ3_H=32.70 dB
-[BENCH] Single-Core GEMV (2048x4096): Stock Q4_K (4.50b) = 0.125 ms | Vedic VQ2_H (2.38b) = 0.123 ms (1.01x)
-[PASS] Vilokanam Sparse AXPY (1024x2048, 40.0% skipped): max_diff=3.81e-06 | 136 us -> 88 us (1.54x faster, 40.0% DRAM skipped!)
+[PASS] 16-row 0-mul LUT-GEMV vs Q8_K Nikhilam SDOT SNR: VQ2_H=32.65 dB, VQ3_H=32.69 dB
+[BENCH] Single-Core GEMV (2048x4096): Stock Q4_K (4.50b) = 0.123 ms | Vedic VQ2_H (2.38b) = 0.121 ms (1.01x)
+[PASS] Vilokanam Sparse AXPY (1024x2048, 40.0% skipped): max_diff=3.34e-06 | 152 us -> 89 us (1.70x faster, 40.0% DRAM skipped!)
 ALL vedic-quants TESTS PASSED!
 ```
 
-### `m1:test-vedic-ggml-op` (PASS, 0.055s)
+### `m1:test-vedic-ggml-op` (PASS, 0.109s)
 ```text
 === Stage 1B Test: GGML_OP_VEDIC_FWHT + KV_NQ4_H/KV_NQ2_H in ggml_cgraph ===
 [PASS] 4-thread GGML_OP_VEDIC_FWHT round-trip (3072x8): max_err=4.77e-07
@@ -66,7 +66,7 @@ ALL vedic-quants TESTS PASSED!
 ALL GGML OP & KV GRAPH TESTS PASSED!
 ```
 
-### `m1:test-vedic-e2e-m1` (PASS, 0.274s)
+### `m1:test-vedic-e2e-m1` (PASS, 0.249s)
 ```text
 === Milestone 1 E2E Test: Offline Rotation Identity Gate & Rotated KV Cache ===
 [PASS] FP16 Identity Gate (untied, full rot):   max_diff=4.4814e-03, cos=0.99999910
@@ -91,20 +91,20 @@ ALL GGML OP & KV GRAPH TESTS PASSED!
 ALL MILESTONE 1 E2E IDENTITY & KV GATES PASSED!
 ```
 
-### `m2:test-vedic-e2e-m2` (PASS, 0.562s)
+### `m2:test-vedic-e2e-m2` (PASS, 0.564s)
 ```text
 === Milestone 2 E2E Test: Presets, Vilokanam Sparse VQ2_S & Self-Speculative ===
 [INFO] Baseline FP16: 23.04 MiB | Stock Q4_K_M: 6.79 MiB (cos=0.976331) | Stock Q2_K: 4.33 MiB (cos=0.827130)
-[PASS] Preset laptop-8gb    : 4.51 MiB (5.11x smaller than FP16, 1.51x smaller than Q4_K_M) | cos=0.828005
-[PASS] Preset laptop-16gb   : 4.55 MiB (5.07x smaller than FP16, 1.49x smaller than Q4_K_M) | cos=0.852262
-[PASS] Preset ultra-2bit    : 4.36 MiB (5.28x smaller than FP16, 1.56x smaller than Q4_K_M) | cos=0.757195
+[PASS] Preset laptop-8gb    : 4.51 MiB (5.11x smaller than FP16, 1.51x smaller than Q4_K_M) | cos=0.826579
+[PASS] Preset laptop-16gb   : 4.64 MiB (4.96x smaller than FP16, 1.46x smaller than Q4_K_M) | cos=0.850961
+[PASS] Preset ultra-2bit    : 4.36 MiB (5.28x smaller than FP16, 1.56x smaller than Q4_K_M) | cos=0.759834
 [PASS] Preset ternary-native: 2.64 MiB (8.74x smaller than FP16, 2.58x smaller than Q4_K_M) | cos=0.417157
-[PASS] Vilokanam 40% Sparse Column-Strip VQ2_S E2E (tau[0]=0.0583..tau[5]=0.0560): cos=0.826326
-[PASS] Lopanasthapanabhyam Self-Speculative Greedy Match: 48/48 (100%!) | drafted=48, accepted=35 (72.9%), steps=12
+[PASS] Vilokanam 40% Sparse Column-Strip VQ2_S E2E (tau[0]=0.0583..tau[5]=0.0560): cos=0.830494
+[PASS] Lopanasthapanabhyam Self-Speculative Greedy Match: 48/48 (100%!) | drafted=56, accepted=35 (62.5%), steps=14
 ALL MILESTONE 2 E2E GATES PASSED!
 ```
 
-### `m3:test-vedic-abft` (PASS, 0.355s)
+### `m3:test-vedic-abft` (PASS, 0.356s)
 ```text
 === Stage 3A Test: vedic-abft (Gunitasamuccayah Higham ABFT Engine) ===
 [PASS] Clean GEMM stress test: 0 / 1000 false positives (0.00%)
@@ -113,7 +113,7 @@ ALL MILESTONE 2 E2E GATES PASSED!
 ALL vedic-abft TESTS PASSED!
 ```
 
-### `m3:test-vedic-sim` (PASS, 0.014s)
+### `m3:test-vedic-sim` (PASS, 0.015s)
 ```text
 === Stage 3A Test: vedic-sim (Custom-Silicon MAC / RoPE / SFU Emulators) ===
 [PASS] Exhaustive 16,384 BF16 Significand Grid:
@@ -130,7 +130,7 @@ ALL vedic-abft TESTS PASSED!
 ALL vedic-sim TESTS PASSED!
 ```
 
-### `m3:test-vedic-e2e-m3` (PASS, 0.127s)
+### `m3:test-vedic-e2e-m3` (PASS, 0.107s)
 ```text
 === Milestone 3 E2E Test: Live ABFT Repair & Custom-Silicon Emulation on Llama ===
 [PASS] Live ABFT In-Flight Repair (--abft=correct --abft-inject-sdc=1.0):
@@ -146,7 +146,7 @@ ALL vedic-sim TESTS PASSED!
 ALL MILESTONE 3 E2E ABFT & SILICON EMULATION GATES PASSED!
 ```
 
-### `m3:test-rtl-equivalence` (PASS, 0.161s)
+### `m3:test-rtl-equivalence` (PASS, 0.164s)
 ```text
 === Milestone 3 Step 3.4: SystemVerilog RTL Bit-Equivalence Suite ===
 [PASS] vedic_nikhilam3_bf16_mul: 26745/26745 (100.000%) BIT-FOR-BIT match vs libggml-base!
@@ -157,7 +157,7 @@ ALL MILESTONE 3 E2E ABFT & SILICON EMULATION GATES PASSED!
 ALL MILESTONE 3 RTL EQUIVALENCE GATES PASSED!
 ```
 
-### `upstream:test-quantize-fns` (PASS, 14.089s)
+### `upstream:test-quantize-fns` (PASS, 14.077s)
 ```text
 Testing f32
 Testing f16
@@ -184,7 +184,7 @@ Testing degenerate imatrix:
   - q5_1
 ```
 
-### `upstream:test-gguf` (PASS, 0.089s)
+### `upstream:test-gguf` (PASS, 0.203s)
 ```text
 test_handcrafted_file: handcrafted_file_type=HEADER_BAD_MAGIC
 test_handcrafted_file:   - context_null: [1;32mOK[0m

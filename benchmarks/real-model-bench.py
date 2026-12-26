@@ -17,7 +17,7 @@ Usage:
       --wikitest models_bench/wikitext-2-raw/wiki.test.raw \
       --wikitrain models_bench/wikitext-2-raw/wiki.train.raw \
       --out-dir models_bench \
-      --report benchmarks/real_model_report.json
+      --report benchmarks/llama-3.2-3b-wikitext2-report.json
 """
 
 import argparse

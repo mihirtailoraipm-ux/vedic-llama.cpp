@@ -7,7 +7,7 @@
     "cpu": "Apple M4 Pro",
     "cores": 12,
     "ram_gib": 24.0,
-    "timestamp_utc": "2026-12-25 20:47:59 UTC"
+    "timestamp_utc": "2026-12-26 05:03:13 UTC"
   },
   "milestone": "all",
   "summary": {
@@ -15,8 +15,8 @@
     "total": 11
   },
   "metrics": {
-    "vq2_h_gemv_ms": "0.123",
-    "q4_k_gemv_ms": "0.125",
+    "vq2_h_gemv_ms": "0.121",
+    "q4_k_gemv_ms": "0.123",
     "metal_max_diff": "0.00e+00",
     "abft_live_cos": "1.00000000",
     "rtl_match_ratio": "26745/26745"
@@ -24,10 +24,10 @@
   "results": [
     {
       "name": "m1:test-vedic-math",
-      "cmd": "/Users/mihir/vedicmaths/www.vedicmaths.org/vedicmaths_downloads/images/PDFs/VM_Journal/vedic-llama.cpp/build/bin/test-vedic-math",
+      "cmd": "build/bin/test-vedic-math",
       "returncode": 0,
       "passed": true,
-      "elapsed_s": 0.097,
+      "elapsed_s": 0.094,
       "highlights": [
         "[PASS] Block size selection across all LLM dimensions",
         "[PASS] Deterministic SplitMix64 signs (pos=2068/4096, layer_diff=2032/4096)",
@@ -39,10 +39,10 @@
     },
     {
       "name": "m1:test-vedic-quants",
-      "cmd": "/Users/mihir/vedicmaths/www.vedicmaths.org/vedicmaths_downloads/images/PDFs/VM_Journal/vedic-llama.cpp/build/bin/test-vedic-quants",
+      "cmd": "build/bin/test-vedic-quants",
       "returncode": 0,
       "passed": true,
-      "elapsed_s": 0.42,
+      "elapsed_s": 0.429,
       "highlights": [
         "[PASS] Struct sizes verified: KV_NQ4_H=68B (4.25 bpw), KV_NQ2_H=36B (2.25 bpw)",
         "[PASS] Adversarial edge cases (zero & constant blocks)",
@@ -51,17 +51,17 @@
         "[PASS] Bijection exact round-trips: VQ2_H=0.00e+00, VQ3_H=0.00e+00, VTQ1_5_H=0.00e+00",
         "[PASS] Overflow-safe 16-entry int8 LUT bounds ([-124,+124]) & negation symmetry verified",
         "[PASS] imatrix weighted VQ2_H: weighted MSE 387.7760 -> 35.7816 (10.84x lower!)",
-        "[PASS] 16-row 0-mul LUT-GEMV vs Q8_K Nikhilam SDOT SNR: VQ2_H=32.65 dB, VQ3_H=32.70 dB",
-        "[PASS] Vilokanam Sparse AXPY (1024x2048, 40.0% skipped): max_diff=3.81e-06 | 136 us -> 88 us (1.54x faster, 40.0% DRAM skipped!)",
+        "[PASS] 16-row 0-mul LUT-GEMV vs Q8_K Nikhilam SDOT SNR: VQ2_H=32.65 dB, VQ3_H=32.69 dB",
+        "[PASS] Vilokanam Sparse AXPY (1024x2048, 40.0% skipped): max_diff=3.34e-06 | 152 us -> 89 us (1.70x faster, 40.0% DRAM skipped!)",
         "ALL vedic-quants TESTS PASSED!"
       ]
     },
     {
       "name": "m1:test-vedic-ggml-op",
-      "cmd": "/Users/mihir/vedicmaths/www.vedicmaths.org/vedicmaths_downloads/images/PDFs/VM_Journal/vedic-llama.cpp/build/bin/test-vedic-ggml-op",
+      "cmd": "build/bin/test-vedic-ggml-op",
       "returncode": 0,
       "passed": true,
-      "elapsed_s": 0.055,
+      "elapsed_s": 0.109,
       "highlights": [
         "[PASS] 4-thread GGML_OP_VEDIC_FWHT round-trip (3072x8): max_err=4.77e-07",
         "[PASS] End-to-End GGML Graph Attention Q*K^T SNR:",
@@ -71,10 +71,10 @@
     },
     {
       "name": "m1:test-vedic-e2e-m1",
-      "cmd": "/Users/mihir/vedicmaths/www.vedicmaths.org/vedicmaths_downloads/images/PDFs/VM_Journal/vedic-llama.cpp/build/bin/test-vedic-e2e-m1",
+      "cmd": "build/bin/test-vedic-e2e-m1",
       "returncode": 0,
       "passed": true,
-      "elapsed_s": 0.274,
+      "elapsed_s": 0.249,
       "highlights": [
         "[PASS] FP16 Identity Gate (untied, full rot):   max_diff=4.4814e-03, cos=0.99999910",
         "[PASS] FP16 Identity Gate (untied, ADR-003 sp): max_diff=4.1494e-03, cos=0.99999918",
@@ -93,26 +93,26 @@
     },
     {
       "name": "m2:test-vedic-e2e-m2",
-      "cmd": "/Users/mihir/vedicmaths/www.vedicmaths.org/vedicmaths_downloads/images/PDFs/VM_Journal/vedic-llama.cpp/build/bin/test-vedic-e2e-m2",
+      "cmd": "build/bin/test-vedic-e2e-m2",
       "returncode": 0,
       "passed": true,
-      "elapsed_s": 0.562,
+      "elapsed_s": 0.564,
       "highlights": [
-        "[PASS] Preset laptop-8gb    : 4.51 MiB (5.11x smaller than FP16, 1.51x smaller than Q4_K_M) | cos=0.828005",
-        "[PASS] Preset laptop-16gb   : 4.55 MiB (5.07x smaller than FP16, 1.49x smaller than Q4_K_M) | cos=0.852262",
-        "[PASS] Preset ultra-2bit    : 4.36 MiB (5.28x smaller than FP16, 1.56x smaller than Q4_K_M) | cos=0.757195",
+        "[PASS] Preset laptop-8gb    : 4.51 MiB (5.11x smaller than FP16, 1.51x smaller than Q4_K_M) | cos=0.826579",
+        "[PASS] Preset laptop-16gb   : 4.64 MiB (4.96x smaller than FP16, 1.46x smaller than Q4_K_M) | cos=0.850961",
+        "[PASS] Preset ultra-2bit    : 4.36 MiB (5.28x smaller than FP16, 1.56x smaller than Q4_K_M) | cos=0.759834",
         "[PASS] Preset ternary-native: 2.64 MiB (8.74x smaller than FP16, 2.58x smaller than Q4_K_M) | cos=0.417157",
-        "[PASS] Vilokanam 40% Sparse Column-Strip VQ2_S E2E (tau[0]=0.0583..tau[5]=0.0560): cos=0.826326",
-        "[PASS] Lopanasthapanabhyam Self-Speculative Greedy Match: 48/48 (100%!) | drafted=48, accepted=35 (72.9%), steps=12",
+        "[PASS] Vilokanam 40% Sparse Column-Strip VQ2_S E2E (tau[0]=0.0583..tau[5]=0.0560): cos=0.830494",
+        "[PASS] Lopanasthapanabhyam Self-Speculative Greedy Match: 48/48 (100%!) | drafted=56, accepted=35 (62.5%), steps=14",
         "ALL MILESTONE 2 E2E GATES PASSED!"
       ]
     },
     {
       "name": "m3:test-vedic-abft",
-      "cmd": "/Users/mihir/vedicmaths/www.vedicmaths.org/vedicmaths_downloads/images/PDFs/VM_Journal/vedic-llama.cpp/build/bin/test-vedic-abft",
+      "cmd": "build/bin/test-vedic-abft",
       "returncode": 0,
       "passed": true,
-      "elapsed_s": 0.355,
+      "elapsed_s": 0.356,
       "highlights": [
         "[PASS] Clean GEMM stress test: 0 / 1000 false positives (0.00%)",
         "[PASS] SDC Fault Injection (1000 trials): detected=1000/1000 (100.0%), exact repair=1000/1000 (100.0%), worst post-repair err=3.81e-05",
@@ -122,10 +122,10 @@
     },
     {
       "name": "m3:test-vedic-sim",
-      "cmd": "/Users/mihir/vedicmaths/www.vedicmaths.org/vedicmaths_downloads/images/PDFs/VM_Journal/vedic-llama.cpp/build/bin/test-vedic-sim",
+      "cmd": "build/bin/test-vedic-sim",
       "returncode": 0,
       "passed": true,
-      "elapsed_s": 0.014,
+      "elapsed_s": 0.015,
       "highlights": [
         "[PASS] Exhaustive 16,384 BF16 Significand Grid:",
         "[PASS] RoPE Sweep [-4pi, +4pi] (10,001 angles):",
@@ -135,10 +135,10 @@
     },
     {
       "name": "m3:test-vedic-e2e-m3",
-      "cmd": "/Users/mihir/vedicmaths/www.vedicmaths.org/vedicmaths_downloads/images/PDFs/VM_Journal/vedic-llama.cpp/build/bin/test-vedic-e2e-m3",
+      "cmd": "build/bin/test-vedic-e2e-m3",
       "returncode": 0,
       "passed": true,
-      "elapsed_s": 0.127,
+      "elapsed_s": 0.107,
       "highlights": [
         "[PASS] Live ABFT In-Flight Repair (--abft=correct --abft-inject-sdc=1.0):",
         "[PASS] Live Silicon MAC Emulation on Llama:",
@@ -149,10 +149,10 @@
     },
     {
       "name": "m3:test-rtl-equivalence",
-      "cmd": "/opt/homebrew/opt/python@3.15/bin/python3.15 /Users/mihir/vedicmaths/www.vedicmaths.org/vedicmaths_downloads/images/PDFs/VM_Journal/vedic-llama.cpp/tests/test-rtl-equivalence.py",
+      "cmd": "python3 tests/test-rtl-equivalence.py",
       "returncode": 0,
       "passed": true,
-      "elapsed_s": 0.161,
+      "elapsed_s": 0.164,
       "highlights": [
         "[PASS] vedic_nikhilam3_bf16_mul: 26745/26745 (100.000%) BIT-FOR-BIT match vs libggml-base!",
         "[PASS] vedic_duplex_squarer: exact on 256/256 (8-bit) + 10,000/10,000 (16-bit) + 24-bit! AND gates: 8b=28/64 (-56.2%), 16b=120/256 (-53.1%), 24b=276/576 (-52.1%)",
@@ -163,18 +163,18 @@
     },
     {
       "name": "upstream:test-quantize-fns",
-      "cmd": "/Users/mihir/vedicmaths/www.vedicmaths.org/vedicmaths_downloads/images/PDFs/VM_Journal/vedic-llama.cpp/build/bin/test-quantize-fns",
+      "cmd": "build/bin/test-quantize-fns",
       "returncode": 0,
       "passed": true,
-      "elapsed_s": 14.089,
+      "elapsed_s": 14.077,
       "highlights": []
     },
     {
       "name": "upstream:test-gguf",
-      "cmd": "/Users/mihir/vedicmaths/www.vedicmaths.org/vedicmaths_downloads/images/PDFs/VM_Journal/vedic-llama.cpp/build/bin/test-gguf",
+      "cmd": "build/bin/test-gguf",
       "returncode": 0,
       "passed": true,
-      "elapsed_s": 0.089,
+      "elapsed_s": 0.203,
       "highlights": []
     }
   ]
