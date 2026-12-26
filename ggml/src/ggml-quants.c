@@ -5879,14 +5879,14 @@ bool ggml_validate_row_data(enum ggml_type type, const void * data, size_t nbyte
             {
                 const block_vq2_h * blk = (const block_vq2_h *) data;
                 for (size_t i = 0; i < nb; ++i) {
-                    if (!isfinite(blk[i].d)) return false;
+                    if (!validate_fp16(blk[i].d, i) || !validate_fp16(blk[i].dmin, i)) return false;
                 }
             } break;
         case GGML_TYPE_VQ3_H:
             {
                 const block_vq3_h * blk = (const block_vq3_h *) data;
                 for (size_t i = 0; i < nb; ++i) {
-                    if (!isfinite(blk[i].d)) return false;
+                    if (!validate_fp16(blk[i].d, i) || !validate_fp16(blk[i].dmin, i)) return false;
                 }
             } break;
         case GGML_TYPE_VTQ1_5_H:

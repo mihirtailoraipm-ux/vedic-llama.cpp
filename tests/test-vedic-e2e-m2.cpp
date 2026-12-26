@@ -121,16 +121,24 @@ static void write_synthetic_llama_6L(const std::string & path, uint32_t seed) {
     ggml_free(ctx);
 }
 
-static std::vector<float> eval_last_logits(const std::string & model_path, const std::vector<llama_token> & tokens) {
+static std::vector<float> eval_last_logits(
+        const std::string & model_path,
+        const std::vector<llama_token> & tokens,
+        int32_t n_gpu_layers = 0,
+        enum ggml_type kv_type = GGML_TYPE_F16,
+        bool use_fa = false) {
     llama_model_params mp = llama_model_default_params();
-    mp.n_gpu_layers = 0;
+    mp.n_gpu_layers = n_gpu_layers;
     llama_model * model = llama_model_load_from_file(model_path.c_str(), mp);
     check(model != nullptr, "load model");
 
     llama_context_params cp = llama_context_default_params();
-    cp.n_ctx     = 256;
-    cp.n_batch   = 64;
-    cp.n_threads = 4;
+    cp.n_ctx           = 256;
+    cp.n_batch         = 64;
+    cp.n_threads       = 4;
+    cp.type_k          = kv_type;
+    cp.type_v          = kv_type;
+    cp.flash_attn_type = use_fa ? LLAMA_FLASH_ATTN_TYPE_ENABLED : LLAMA_FLASH_ATTN_TYPE_DISABLED;
     llama_context * ctx = llama_init_from_model(model, cp);
     check(ctx != nullptr, "init ctx");
 
@@ -233,10 +241,12 @@ int main() {
         { "ternary-native", LLAMA_VEDIC_PRESET_TERNARY_NATIVE },
     };
 
-    std::string f_laptop8;
+    std::string f_laptop8, f_laptop16, f_ultra2;
     for (const auto & pc : presets) {
         const std::string out_path = dir + "/llama6L_" + pc.name + ".gguf";
-        if (pc.preset == LLAMA_VEDIC_PRESET_LAPTOP_8GB) f_laptop8 = out_path;
+        if (pc.preset == LLAMA_VEDIC_PRESET_LAPTOP_8GB)  f_laptop8  = out_path;
+        if (pc.preset == LLAMA_VEDIC_PRESET_LAPTOP_16GB) f_laptop16 = out_path;
+        if (pc.preset == LLAMA_VEDIC_PRESET_ULTRA_2BIT)  f_ultra2   = out_path;
 
         // Dry-run first
         {
@@ -300,6 +310,56 @@ int main() {
         std::printf("[PASS] Vilokanam 40%% Sparse Column-Strip VQ2_S E2E (tau[0]=%.4f..tau[5]=%.4f): cos=%.6f\n",
                     taus[0], taus[5], cs_sp);
         check(cs_sp > 0.70, "Vilokanam sparse VQ2_S E2E cosine > 0.70");
+
+        // --- TEST 4: v1.1 Native Apple Metal GPU Offload (n_gpu_layers = 99) E2E Parity & Mixed Fallback ---
+        if (llama_supports_gpu_offload()) {
+            // First check exact FP16 weights + KV_NQ4_H/KV_NQ2_H + FA (isolates Metal KV+FA kernels from Q8_K vs F32 activation noise!)
+            const auto f16_cpu_nq4 = eval_last_logits(f_f16,      prompt,  0, GGML_TYPE_KV_NQ4_H, true);
+            const auto f16_gpu_nq4 = eval_last_logits(f_f16,      prompt, 99, GGML_TYPE_KV_NQ4_H, true);
+            const auto f16_cpu_nq2 = eval_last_logits(f_f16,      prompt,  0, GGML_TYPE_KV_NQ2_H, true);
+            const auto f16_gpu_nq2 = eval_last_logits(f_f16,      prompt, 99, GGML_TYPE_KV_NQ2_H, true);
+            const auto l8_cpu_f16  = eval_last_logits(f_laptop8,  prompt,  0, GGML_TYPE_F16,      false);
+            const auto l8_gpu_f16  = eval_last_logits(f_laptop8,  prompt, 99, GGML_TYPE_F16,      false);
+            const auto l8_cpu_nq4  = eval_last_logits(f_laptop8,  prompt,  0, GGML_TYPE_KV_NQ4_H, true);
+            const auto l8_gpu_nq4  = eval_last_logits(f_laptop8,  prompt, 99, GGML_TYPE_KV_NQ4_H, true);
+            const auto l8_cpu_nq2  = eval_last_logits(f_laptop8,  prompt,  0, GGML_TYPE_KV_NQ2_H, true);
+            const auto l8_gpu_nq2  = eval_last_logits(f_laptop8,  prompt, 99, GGML_TYPE_KV_NQ2_H, true);
+            const auto l16_cpu_nq4 = eval_last_logits(f_laptop16, prompt,  0, GGML_TYPE_KV_NQ4_H, true);
+            const auto l16_gpu_nq4 = eval_last_logits(f_laptop16, prompt, 99, GGML_TYPE_KV_NQ4_H, true);
+            const auto sp_gpu_nq4  = eval_last_logits(f_sparse,   prompt, 99, GGML_TYPE_F16,      false);
+            const auto u2_cpu      = eval_last_logits(f_ultra2,   prompt,  0, GGML_TYPE_F16,      false);
+            const auto u2_gpu      = eval_last_logits(f_ultra2,   prompt, 99, GGML_TYPE_F16,      false);
+
+            const double c_f16_nq4 = cosine_sim(f16_cpu_nq4, f16_gpu_nq4);
+            const double c_f16_nq2 = cosine_sim(f16_cpu_nq2, f16_gpu_nq2);
+            const double c_l8_f16  = cosine_sim(l8_cpu_f16,  l8_gpu_f16);
+            const double c_l8_nq4  = cosine_sim(l8_cpu_nq4,  l8_gpu_nq4);
+            const double c_l8_nq2  = cosine_sim(l8_cpu_nq2,  l8_gpu_nq2);
+            const double c_l16_nq4 = cosine_sim(l16_cpu_nq4, l16_gpu_nq4);
+            const double c_sp_mix  = cosine_sim(log_sp,      sp_gpu_nq4);
+            const double c_u2_mix  = cosine_sim(u2_cpu,      u2_gpu);
+
+            std::printf("[PASS] Native GPU Offload (-ngl 99) E2E Parity vs CPU:\n");
+            std::printf("  FP16 model  (KV_NQ4_H + FA, pure KV check):  cos=%.6f\n", c_f16_nq4);
+            std::printf("  FP16 model  (KV_NQ2_H + FA, pure KV check):  cos=%.6f\n", c_f16_nq2);
+            std::printf("  laptop-8gb  (VQ2_H+VQ3_H, F16 KV):           cos=%.6f\n", c_l8_f16);
+            std::printf("  laptop-8gb  (VQ2_H+VQ3_H, KV_NQ4_H + FA):    cos=%.6f\n", c_l8_nq4);
+            std::printf("  laptop-8gb  (VQ2_H+VQ3_H, KV_NQ2_H + FA):    cos=%.6f\n", c_l8_nq2);
+            std::printf("  laptop-16gb (VQ3_H+Q4_K,  KV_NQ4_H + FA):    cos=%.6f\n", c_l16_nq4);
+            std::printf("  laptop-8gb  + VQ2_S sparse (GPU+CPU hybrid): cos=%.6f\n", c_sp_mix);
+            std::printf("  ultra-2bit  (VQ2_H+VTQ1_5_H hybrid):         cos=%.6f\n", c_u2_mix);
+
+            check(c_f16_nq4 > 0.999, "GPU FP16+KV_NQ4_H+FA matches CPU");
+            check(c_f16_nq2 > 0.998, "GPU FP16+KV_NQ2_H+FA matches CPU");
+            check(c_l8_f16  > 0.999, "GPU laptop-8gb F16 matches CPU");
+            check(c_l8_nq4  > 0.99,  "GPU laptop-8gb KV_NQ4_H+FA matches CPU");
+            check(c_l8_nq2  > 0.96,  "GPU laptop-8gb KV_NQ2_H+FA matches CPU");
+            check(c_l16_nq4 > 0.99,  "GPU laptop-16gb KV_NQ4_H+FA matches CPU");
+            check(c_sp_mix  > 0.999, "GPU+CPU hybrid VQ2_S sparse matches CPU");
+            check(c_u2_mix  > 0.999, "GPU+CPU hybrid ultra-2bit matches CPU");
+        } else {
+            std::printf("[INFO] GPU offload not available; skipped Metal GPU E2E offload check.\n");
+        }
     }
 
     // --- TEST 3: Lopanasthapanabhyam Draft-Free Self-Speculative Decoding (100% Exact Greedy!) ---

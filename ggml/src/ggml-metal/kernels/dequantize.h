@@ -841,3 +841,123 @@ void dequantize_tq2_0(device const block_tq2_0 * xb, short il, thread type4x4 & 
 
     reg = (type4x4) reg_f;
 }
+
+// ---------------------------------------------------------------------------
+// Vedic Quantization Formats (v1.1 Native Apple Silicon Metal GPU Kernels)
+// ---------------------------------------------------------------------------
+
+#ifndef QK_KV_NQ4_H
+#define QK_KV_NQ4_H 128
+#endif
+#ifndef QK_KV_NQ2_H
+#define QK_KV_NQ2_H 128
+#endif
+#ifndef QK_VEDIC
+#define QK_VEDIC 256
+#endif
+
+typedef struct {
+    half    d;
+    half    base;
+    uint8_t qs[QK_KV_NQ4_H / 2];
+} block_kv_nq4_h;
+static_assert(sizeof(block_kv_nq4_h) == 68, "wrong block_kv_nq4_h size");
+
+typedef struct {
+    half    d;
+    half    base;
+    uint8_t qs[QK_KV_NQ2_H / 4];
+} block_kv_nq2_h;
+static_assert(sizeof(block_kv_nq2_h) == 36, "wrong block_kv_nq2_h size");
+
+typedef struct {
+    half    d;
+    half    dmin;
+    uint8_t scales[16];
+    uint8_t qs[64];
+} block_vq2_h;
+static_assert(sizeof(block_vq2_h) == 84, "wrong block_vq2_h size");
+
+typedef struct {
+    half    d;
+    half    dmin;
+    uint8_t scales[16];
+    uint8_t qs_lo[64];
+    uint8_t qs_hi[32];
+} block_vq3_h;
+static_assert(sizeof(block_vq3_h) == 116, "wrong block_vq3_h size");
+
+template <typename type4x4>
+void dequantize_kv_nq4_h(device const block_kv_nq4_h * xb, short il, thread type4x4 & reg) {
+    const float d    = (float) xb->d;
+    const float base = (float) xb->base;
+    device const uint8_t * qs = xb->qs + il * 8;
+
+    float4x4 reg_f;
+    for (int i = 0; i < 4; ++i) {
+        const uint8_t b0 = qs[2*i + 0];
+        const uint8_t b1 = qs[2*i + 1];
+        reg_f[i][0] = fma(d, (float)((int)(b0 & 0x0F) - 8), base);
+        reg_f[i][1] = fma(d, (float)((int)(b0 >> 4)   - 8), base);
+        reg_f[i][2] = fma(d, (float)((int)(b1 & 0x0F) - 8), base);
+        reg_f[i][3] = fma(d, (float)((int)(b1 >> 4)   - 8), base);
+    }
+
+    reg = (type4x4) reg_f;
+}
+
+template <typename type4x4>
+void dequantize_kv_nq2_h(device const block_kv_nq2_h * xb, short il, thread type4x4 & reg) {
+    const float d    = (float) xb->d;
+    const float base = (float) xb->base;
+    device const uint8_t * qs = xb->qs + il * 4;
+
+    float4x4 reg_f;
+    for (int i = 0; i < 4; ++i) {
+        const uint8_t b = qs[i];
+        reg_f[i][0] = fma(d, (float)(2 * (int)((b >> 0) & 3) - 3), base);
+        reg_f[i][1] = fma(d, (float)(2 * (int)((b >> 2) & 3) - 3), base);
+        reg_f[i][2] = fma(d, (float)(2 * (int)((b >> 4) & 3) - 3), base);
+        reg_f[i][3] = fma(d, (float)(2 * (int)((b >> 6) & 3) - 3), base);
+    }
+
+    reg = (type4x4) reg_f;
+}
+
+template <typename type4x4>
+void dequantize_vq2_h(device const block_vq2_h * xb, short il, thread type4x4 & reg) {
+    // il in 0..15 is directly the 16-element Nikhilam sub-block index sb
+    const uint8_t sc_byte = xb->scales[il];
+    const float dl = (float) xb->d    * (float)(sc_byte & 0x0Fu);
+    const float ml = (float) xb->dmin * (float)(sc_byte >> 4);
+    device const uint8_t * qptr = xb->qs + (il >> 2) * 16;
+    const short sh = (il & 3) * 2;
+
+    float4x4 reg_f;
+    for (short lane = 0; lane < 16; ++lane) {
+        const uint8_t q = (qptr[lane] >> sh) & 3u;
+        reg_f[lane >> 2][lane & 3] = fma(dl, (float) q, -ml);
+    }
+
+    reg = (type4x4) reg_f;
+}
+
+template <typename type4x4>
+void dequantize_vq3_h(device const block_vq3_h * xb, short il, thread type4x4 & reg) {
+    // il in 0..15 is directly the 16-element Nikhilam sub-block index sb
+    const uint8_t sc_byte = xb->scales[il];
+    const float dl = (float) xb->d    * (float)(sc_byte & 0x0Fu);
+    const float ml = (float) xb->dmin * (float)(sc_byte >> 4);
+    device const uint8_t * qlo = xb->qs_lo + (il >> 2) * 16;
+    const short sh  = (il & 3) * 2;
+    device const uint8_t * qhi = xb->qs_hi + (il >> 3) * 16;
+    const short bit = il & 7;
+
+    float4x4 reg_f;
+    for (short lane = 0; lane < 16; ++lane) {
+        const uint8_t q = ((qlo[lane] >> sh) & 3u) | (((qhi[lane] >> bit) & 1u) << 2);
+        reg_f[lane >> 2][lane & 3] = fma(dl, (float) q, -ml);
+    }
+
+    reg = (type4x4) reg_f;
+}

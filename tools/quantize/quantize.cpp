@@ -778,7 +778,6 @@ int llama_quantize(int argc, char ** argv) {
                 fprintf(stderr, "error: unknown --vedic-preset '%s' (expected laptop-8gb|laptop-16gb|ultra-2bit|ternary-native)\n", pname);
                 return 1;
             }
-            params.vedic_rotate = true;
         } else if (strcmp(argv[arg_idx], "--vedic-sparse") == 0) {
             if (arg_idx == argc-1) {
                 usage(argv[0]);

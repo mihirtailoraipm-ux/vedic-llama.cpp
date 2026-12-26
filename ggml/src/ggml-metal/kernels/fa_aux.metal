@@ -47,6 +47,8 @@ template [[host_name("kernel_flash_attn_ext_kv_q4_1_f16")]] kernel kernel_flash_
 template [[host_name("kernel_flash_attn_ext_kv_q5_0_f16")]] kernel kernel_flash_attn_ext_kv_f16_t kernel_flash_attn_ext_kv_f16<block_q5_0, 32, dequantize_q5_0>;
 template [[host_name("kernel_flash_attn_ext_kv_q5_1_f16")]] kernel kernel_flash_attn_ext_kv_f16_t kernel_flash_attn_ext_kv_f16<block_q5_1, 32, dequantize_q5_1>;
 template [[host_name("kernel_flash_attn_ext_kv_q8_0_f16")]] kernel kernel_flash_attn_ext_kv_f16_t kernel_flash_attn_ext_kv_f16<block_q8_0, 32, dequantize_q8_0>;
+template [[host_name("kernel_flash_attn_ext_kv_kv_nq4_h_f16")]] kernel kernel_flash_attn_ext_kv_f16_t kernel_flash_attn_ext_kv_f16<block_kv_nq4_h, 128, dequantize_kv_nq4_h>;
+template [[host_name("kernel_flash_attn_ext_kv_kv_nq2_h_f16")]] kernel kernel_flash_attn_ext_kv_f16_t kernel_flash_attn_ext_kv_f16<block_kv_nq2_h, 128, dequantize_kv_nq2_h>;
 
 // gather the K/V cache rows referenced by the kv_rows lists into contiguous buffers
 // - one threadgroup per (row, stream); the attention is then run as a standard dense op over the

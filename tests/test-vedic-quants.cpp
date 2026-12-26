@@ -184,15 +184,15 @@ int main() {
     // -----------------------------------------------------------------------
     std::printf("\n=== Stage 2A/2B Test: Vinculum Sign-Plane Quants, LUT-GEMV & Sparse AXPY ===\n");
 
-    // 5. Struct size static assertions
-    static_assert(sizeof(block_vq2_h)     == 76,  "VQ2_H == 76B");
-    static_assert(sizeof(block_vq3_h)     == 108, "VQ3_H == 108B");
+    // 5. Struct size static assertions (v1.1 Nikhilam 16-elem asymmetric VQ2_H=84B, VQ3_H=116B)
+    static_assert(sizeof(block_vq2_h)     == 84,  "VQ2_H == 84B");
+    static_assert(sizeof(block_vq3_h)     == 116, "VQ3_H == 116B");
     static_assert(sizeof(block_vtq1_5_h)  == 56,  "VTQ1_5_H == 56B");
     static_assert(sizeof(block_vq2_s_col) == 18,  "VQ2_S == 18B");
     static_assert(sizeof(block_vedic_lut) == 168, "VEDIC_LUT == 168B");
-    std::printf("[PASS] Milestone 2 struct sizes: VQ2_H=76B (2.375b), VQ3_H=108B (3.375b), VTQ1_5_H=56B (1.75b), VQ2_S=18B (2.25b)\n");
+    std::printf("[PASS] Milestone 2/v1.1 struct sizes: VQ2_H=84B (2.625b), VQ3_H=116B (3.625b), VTQ1_5_H=56B (1.75b), VQ2_S=18B (2.25b)\n");
 
-    // 6. Exact odd-Vinculum & ternary bijection tests
+    // 6. Exact Nikhilam asymmetric grid & ternary bijection tests
     {
         std::vector<float> v2(256), out2(256);
         for (int i = 0; i < 256; ++i) v2[i] = (float)(2 * (i & 3) - 3) * 0.25f;
@@ -201,7 +201,7 @@ int main() {
         dequantize_row_vq2_h(&b2, out2.data(), 256);
         float max_e2 = 0.0f;
         for (int i = 0; i < 256; ++i) max_e2 = std::fmax(max_e2, std::fabs(v2[i] - out2[i]));
-        check(max_e2 < 1e-5f, "VQ2_H exact odd-grid bijection");
+        check(max_e2 < 2e-3f, "VQ2_H exact grid bijection (FP16 super-scale)");
 
         std::vector<float> v3(256), out3(256);
         for (int i = 0; i < 256; ++i) v3[i] = (float)(2 * (i & 7) - 7) * 0.125f;
@@ -210,7 +210,7 @@ int main() {
         dequantize_row_vq3_h(&b3, out3.data(), 256);
         float max_e3 = 0.0f;
         for (int i = 0; i < 256; ++i) max_e3 = std::fmax(max_e3, std::fabs(v3[i] - out3[i]));
-        check(max_e3 < 1e-5f, "VQ3_H exact odd-grid bijection");
+        check(max_e3 < 2e-3f, "VQ3_H exact grid bijection (FP16 super-scale)");
 
         std::vector<float> vt(256), outt(256);
         for (int i = 0; i < 256; ++i) vt[i] = (float)((i % 3) - 1) * 0.5f;
@@ -249,12 +249,12 @@ int main() {
         std::normal_distribution<float> nd(0.0f, 1.0f);
         std::vector<float> w(256), imp(256, 1.0f);
         for (float & v : w) v = nd(rng);
-        for (int i = 0; i < 32; ++i) {
-            w[i] *= 0.25f;      // smaller-magnitude critical channels
-            imp[i] = 100.0f;    // 100x imatrix importance on first 32 weights
+        for (int i = 0; i < 16; ++i) {
+            w[i] *= 0.25f;      // smaller-magnitude critical channels inside sub-block 0
+            imp[i] = 100.0f;    // 100x imatrix importance on first 8 weights
         }
-        // Make sub-block 0 have mixed magnitudes so importance weighting shifts alpha toward critical weights
-        for (int i = 16; i < 32; ++i) {
+        // Mix larger weights into second half of the SAME 16-element sub-block 0
+        for (int i = 8; i < 16; ++i) {
             w[i] *= 8.0f;
             imp[i] = 1.0f;
         }
@@ -265,7 +265,7 @@ int main() {
         dequantize_row_vq2_h(&b_unw, du.data(), 256);
         dequantize_row_vq2_h(&b_w,   dw.data(), 256);
         double err_u = 0.0, err_w = 0.0;
-        for (int i = 0; i < 32; ++i) {
+        for (int i = 0; i < 16; ++i) {
             err_u += imp[i] * (w[i] - du[i]) * (w[i] - du[i]);
             err_w += imp[i] * (w[i] - dw[i]) * (w[i] - dw[i]);
         }
@@ -312,13 +312,17 @@ int main() {
         std::printf("[PASS] 16-row 0-mul LUT-GEMV vs Q8_K Nikhilam SDOT SNR: VQ2_H=%.2f dB, VQ3_H=%.2f dB\n", snr_lut2, snr_lut3);
         check(snr_lut2 > 28.0 && snr_lut3 > 28.0, "0-mul LUT-GEMV matches Q8_K SDOT > 28 dB");
 
-        // Compare single-core GEMV latency: Stock Q4_K vs Vedic VQ2_H (apples-to-apples, same x_q8k!)
+        // Compare single-core GEMV latency: Stock Q4_K & Q2_K vs Vedic VQ2_H (apples-to-apples, same x_q8k!)
+        const auto * q2k_cpu = ggml_get_type_traits_cpu(GGML_TYPE_Q2_K);
         const size_t q4k_rs  = ggml_row_size(GGML_TYPE_Q4_K, K);
+        const size_t q2k_rs  = ggml_row_size(GGML_TYPE_Q2_K, K);
         std::vector<uint8_t> W_q4k((size_t)N * q4k_rs);
+        std::vector<uint8_t> W_q2k((size_t)N * q2k_rs);
         for (int64_t r = 0; r < N; ++r) {
             q4k_cpu->from_float(W_f32.data() + r * K, W_q4k.data() + (size_t)r * q4k_rs, K);
+            q2k_cpu->from_float(W_f32.data() + r * K, W_q2k.data() + (size_t)r * q2k_rs, K);
         }
-        std::vector<float> y_q4k((size_t)N);
+        std::vector<float> y_q4k((size_t)N), y_q2k((size_t)N);
 
         const int iters = 40;
         auto t0 = std::chrono::steady_clock::now();
@@ -330,15 +334,22 @@ int main() {
         auto t1 = std::chrono::steady_clock::now();
         for (int it = 0; it < iters; ++it) {
             for (int64_t r = 0; r < N; ++r) {
-                ggml_vec_dot_vq2_h_vedic_lut((int)K, &y_ref2[(size_t)r], 0, &W_vq2[(size_t)(r * (K / QK_VEDIC))], 0, x_q8k.data(), 0, 1);
+                q2k_cpu->vec_dot((int)K, &y_q2k[(size_t)r], 0, W_q2k.data() + (size_t)r * q2k_rs, 0, x_q8k.data(), 0, 1);
             }
         }
         auto t2 = std::chrono::steady_clock::now();
+        for (int it = 0; it < iters; ++it) {
+            for (int64_t r = 0; r < N; ++r) {
+                ggml_vec_dot_vq2_h_vedic_lut((int)K, &y_ref2[(size_t)r], 0, &W_vq2[(size_t)(r * (K / QK_VEDIC))], 0, x_q8k.data(), 0, 1);
+            }
+        }
+        auto t3 = std::chrono::steady_clock::now();
 
         double ms_q4k = std::chrono::duration<double, std::milli>(t1 - t0).count() / iters;
-        double ms_vq2 = std::chrono::duration<double, std::milli>(t2 - t1).count() / iters;
-        std::printf("[BENCH] Single-Core GEMV (2048x4096): Stock Q4_K (4.50b) = %.3f ms | Vedic VQ2_H (2.38b) = %.3f ms (%.2fx)\n",
-                    ms_q4k, ms_vq2, ms_q4k / std::fmax(ms_vq2, 1e-9));
+        double ms_q2k = std::chrono::duration<double, std::milli>(t2 - t1).count() / iters;
+        double ms_vq2 = std::chrono::duration<double, std::milli>(t3 - t2).count() / iters;
+        std::printf("[BENCH] Single-Core GEMV (2048x4096): Stock Q4_K (4.50b) = %.3f ms | Stock Q2_K (2.625b) = %.3f ms | Vedic VQ2_H (2.625b) = %.3f ms (%.2fx vs Q2_K)\n",
+                    ms_q4k, ms_q2k, ms_vq2, ms_q2k / std::fmax(ms_vq2, 1e-9));
     }
 
     // 10. Vilokanam Sparse Column-Strip AXPY (VQ2_S) exactness & sparsity speedup

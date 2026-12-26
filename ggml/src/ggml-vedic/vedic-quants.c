@@ -4,9 +4,9 @@
 // Milestone 1:
 //   - GGML_TYPE_KV_NQ4_H (68B / 128 elems = 4.25 bpw)
 //   - GGML_TYPE_KV_NQ2_H (36B / 128 elems = 2.25 bpw)
-// Milestone 2:
-//   - GGML_TYPE_VQ2_H    (76B / 256 elems = 2.375 bpw)
-//   - GGML_TYPE_VQ3_H    (108B / 256 elems = 3.375 bpw)
+// Milestone 2 / v1.1:
+//   - GGML_TYPE_VQ2_H    (84B / 256 elems = 2.625 bpw, 16-elem Nikhilam base-offset)
+//   - GGML_TYPE_VQ3_H    (116B / 256 elems = 3.625 bpw, 16-elem Nikhilam base-offset)
 //   - GGML_TYPE_VTQ1_5_H (56B / 256 elems = 1.750 bpw, 5 trits/byte)
 //   - GGML_TYPE_VQ2_S    (18B / 64 elems  = 2.250 bpw, column-strip)
 //   - GGML_TYPE_VEDIC_LUT (168B / 32 elems, overflow-safe 16-entry LUT + int8 a8)
@@ -428,7 +428,138 @@ static inline int vedic_project_odd_code(float val, float alpha, int n_bits) {
 }
 
 // ---------------------------------------------------------------------------
-// VQ2_H: 2-Bit Sign-Plane Vinculum Weights (76B / 256 elems = 2.375 bpw)
+// v1.1 Weighted L2-Optimal 16-Element Nikhilam (Scale, Min) Asymmetric Solver
+//   Models x[i] ~= scale * q[i] - the_min, q[i] in {0 .. nmax}, the_min >= 0.
+//   Matches/beats Q2_K make_qkx2_quants while packing into lane-interleaved SIMD!
+// ---------------------------------------------------------------------------
+
+static float vedic_make_nikhilam_quants(
+        int           n,
+        int           nmax,
+        const float * GGML_RESTRICT x,
+        const float * GGML_RESTRICT weights,
+        uint8_t     * GGML_RESTRICT L,
+        float       * GGML_RESTRICT the_min,
+        float         rmin,
+        float         rdelta,
+        int           nstep) {
+    float vmin = x[0];
+    float vmax = x[0];
+    double sum_w = (double)weights[0];
+    double sum_x = sum_w * (double)x[0];
+    for (int i = 1; i < n; ++i) {
+        if (x[i] < vmin) vmin = x[i];
+        if (x[i] > vmax) vmax = x[i];
+        const double wi = (double)weights[i];
+        sum_w += wi;
+        sum_x += wi * (double)x[i];
+    }
+    if (vmin > 0.0f) vmin = 0.0f;
+    if (vmax <= vmin + 1e-12f) {
+        for (int i = 0; i < n; ++i) L[i] = 0;
+        *the_min = -vmin;
+        return 0.0f;
+    }
+
+    float iscale = (float)nmax / (vmax - vmin);
+    float scale  = 1.0f / iscale;
+    double best_err = 0.0;
+    for (int i = 0; i < n; ++i) {
+        int q = (int)lrintf(iscale * (x[i] - vmin));
+        if (q < 0) q = 0; else if (q > nmax) q = nmax;
+        L[i] = (uint8_t)q;
+        const double d = (double)scale * (double)q + (double)vmin - (double)x[i];
+        best_err += (double)weights[i] * d * d;
+    }
+
+    uint8_t Laux[32];
+    for (int is = 0; is <= nstep; ++is) {
+        const float cur_iscale = (rmin + rdelta * (float)is + (float)nmax) / (vmax - vmin);
+        double sum_l = 0.0, sum_l2 = 0.0, sum_xl = 0.0;
+        for (int i = 0; i < n; ++i) {
+            int q = (int)lrintf(cur_iscale * (x[i] - vmin));
+            if (q < 0) q = 0; else if (q > nmax) q = nmax;
+            Laux[i] = (uint8_t)q;
+            const double wi = (double)weights[i];
+            sum_l  += wi * (double)q;
+            sum_l2 += wi * (double)q * (double)q;
+            sum_xl += wi * (double)q * (double)x[i];
+        }
+        const double D = sum_w * sum_l2 - sum_l * sum_l;
+        if (D > 1e-18) {
+            double this_scale = (sum_w * sum_xl - sum_x * sum_l) / D;
+            double this_min   = (sum_l2 * sum_x - sum_l * sum_xl) / D;
+            if (this_min > 0.0) {
+                this_min   = 0.0;
+                this_scale = (sum_l2 > 0.0) ? (sum_xl / sum_l2) : 0.0;
+            }
+            if (this_scale < 0.0) continue;
+            double cur_err = 0.0;
+            for (int i = 0; i < n; ++i) {
+                const double d = this_scale * (double)Laux[i] + this_min - (double)x[i];
+                cur_err += (double)weights[i] * d * d;
+            }
+            if (cur_err < best_err) {
+                best_err = cur_err;
+                for (int i = 0; i < n; ++i) L[i] = Laux[i];
+                scale = (float)this_scale;
+                vmin  = (float)this_min;
+            }
+        }
+    }
+    *the_min = -vmin;
+    return scale;
+}
+
+static float vedic_quantize_super_scales4(
+        const float * vals,
+        uint8_t     * q4_out) {
+    float vmax = 0.0f;
+    for (int sb = 0; sb < 16; ++sb) {
+        if (vals[sb] > vmax) vmax = vals[sb];
+    }
+    if (vmax <= 1e-12f) {
+        for (int sb = 0; sb < 16; ++sb) q4_out[sb] = 0;
+        return 0.0f;
+    }
+    // Optimize super-block step d to minimize L2 error across all 16 4-bit quantized sub-block scales
+    const float inv_base = 15.0f / vmax;
+    float best_d = vmax / 15.0f;
+    double best_err = 1e300;
+    for (int step = 0; step <= 8; ++step) {
+        const float mult = 0.92f + 0.02f * (float)step; // 0.92 .. 1.08
+        const float isc  = inv_base * mult;
+        double num = 0.0, den = 0.0;
+        for (int sb = 0; sb < 16; ++sb) {
+            int q = (int)lrintf(vals[sb] * isc);
+            if (q < 0) q = 0; else if (q > 15) q = 15;
+            num += (double)vals[sb] * (double)q;
+            den += (double)q * (double)q;
+        }
+        const float cand_d = (den > 0.0) ? (float)(num / den) : (vmax / 15.0f);
+        double err = 0.0;
+        for (int sb = 0; sb < 16; ++sb) {
+            int q = (cand_d > 1e-12f) ? (int)lrintf(vals[sb] / cand_d) : 0;
+            if (q < 0) q = 0; else if (q > 15) q = 15;
+            const double diff = (double)vals[sb] - (double)cand_d * (double)q;
+            err += diff * diff;
+        }
+        if (err < best_err) {
+            best_err = err;
+            best_d   = cand_d;
+        }
+    }
+    const float inv_d = (best_d > 1e-12f) ? (1.0f / best_d) : 0.0f;
+    for (int sb = 0; sb < 16; ++sb) {
+        int q = (int)lrintf(vals[sb] * inv_d);
+        if (q < 0) q = 0; else if (q > 15) q = 15;
+        q4_out[sb] = (uint8_t)q;
+    }
+    return best_d;
+}
+
+// ---------------------------------------------------------------------------
+// VQ2_H (v1.1): 2-Bit Nikhilam Base-Offset Lane-Interleaved (84B / 256 = 2.625 bpw)
 // ---------------------------------------------------------------------------
 
 static void quantize_row_vq2_h_weighted(
@@ -443,33 +574,48 @@ static void quantize_row_vq2_h_weighted(
         const float * xb = x + ib * QK_VEDIC;
         const float * wb = w_imp ? (w_imp + ib * QK_VEDIC) : NULL;
 
-        float alphas[8];
-        float max_alpha = 0.0f;
-        for (int sb = 0; sb < 8; ++sb) {
-            alphas[sb] = vedic_solve_vinculum_scale(xb + sb * 32, wb ? (wb + sb * 32) : NULL, 32, 2);
-            if (alphas[sb] > max_alpha) max_alpha = alphas[sb];
+        // Variance-adaptive fallback weights (sigma^2 + x_i^2) when no imatrix is supplied
+        float sum_x2 = 0.0f;
+        for (int i = 0; i < QK_VEDIC; ++i) sum_x2 += xb[i] * xb[i];
+        const float sigma2 = sum_x2 * (1.0f / (float)QK_VEDIC);
+
+        float scales[16], mins[16], local_w[16];
+        uint8_t L_tmp[16];
+        for (int sb = 0; sb < 16; ++sb) {
+            const float * xsb = xb + sb * 16;
+            for (int l = 0; l < 16; ++l) {
+                const float xi = xsb[l];
+                local_w[l] = wb ? (wb[sb * 16 + l] * (sigma2 + xi * xi) + 1e-6f) : (sigma2 + xi * xi + 1e-12f);
+            }
+            scales[sb] = vedic_make_nikhilam_quants(16, 3, xsb, local_w, L_tmp, &mins[sb], -0.5f, 0.1f, 15);
         }
 
-        y[ib].d = max_alpha;
+        uint8_t sc_q[16], mn_q[16];
+        const float d_f    = vedic_quantize_super_scales4(scales, sc_q);
+        const float dmin_f = vedic_quantize_super_scales4(mins,   mn_q);
+
+        y[ib].d    = GGML_FP32_TO_FP16(d_f);
+        y[ib].dmin = GGML_FP32_TO_FP16(dmin_f);
+        const float eff_d    = GGML_FP16_TO_FP32(y[ib].d);
+        const float eff_dmin = GGML_FP16_TO_FP32(y[ib].dmin);
+
         memset(y[ib].qs, 0, sizeof(y[ib].qs));
 
-        const float inv_max = (max_alpha > 0.0f) ? (255.0f / max_alpha) : 0.0f;
-        for (int sb = 0; sb < 8; ++sb) {
-            int sc = (int)lrintf(alphas[sb] * inv_max);
-            if (sc < 0) sc = 0; else if (sc > 255) sc = 255;
-            y[ib].scales[sb] = (uint8_t)sc;
+        // Re-project every element onto the exact quantized (eff_d*sc_q, eff_dmin*mn_q) grid!
+        for (int sb = 0; sb < 16; ++sb) {
+            y[ib].scales[sb] = (uint8_t)((sc_q[sb] & 0x0Fu) | ((mn_q[sb] & 0x0Fu) << 4));
+            const float dl  = eff_d    * (float)sc_q[sb];
+            const float ml  = eff_dmin * (float)mn_q[sb];
+            const float idl = (dl > 1e-12f) ? (1.0f / dl) : 0.0f;
 
-            const float eff_d = max_alpha * ((float)sc * (1.0f / 255.0f));
-            // 4 chunks of 64 weights; each chunk packs 4 groups of 16 lanes in 16 bytes (bits 0..1, 2..3, 4..5, 6..7)
-            const int chunk = sb >> 1;      // 0..3
-            const int half  = sb & 1;       // 0 -> shifts 0,2; 1 -> shifts 4,6
-            uint8_t * qptr  = y[ib].qs + chunk * 16;
-            const int sh0   = half * 4 + 0;
-            const int sh1   = half * 4 + 2;
+            // Chunk c = sb >> 2 (0..3), shift = (sb & 3) * 2 (0, 2, 4, 6), 16 contiguous lanes
+            uint8_t * qptr = y[ib].qs + (sb >> 2) * 16;
+            const int sh   = (sb & 3) * 2;
+            const float * xsb = xb + sb * 16;
             for (int lane = 0; lane < 16; ++lane) {
-                const int c0 = vedic_project_odd_code(xb[sb * 32 +      lane], eff_d, 2);
-                const int c1 = vedic_project_odd_code(xb[sb * 32 + 16 + lane], eff_d, 2);
-                qptr[lane] |= (uint8_t)((c0 << sh0) | (c1 << sh1));
+                int q = (dl > 1e-12f) ? (int)lrintf((xsb[lane] + ml) * idl) : 0;
+                if (q < 0) q = 0; else if (q > 3) q = 3;
+                qptr[lane] |= (uint8_t)(q << sh);
             }
         }
     }
@@ -488,21 +634,19 @@ void dequantize_row_vq2_h(const block_vq2_h * GGML_RESTRICT x, float * GGML_REST
     const int64_t nb = k / QK_VEDIC;
 
     for (int64_t ib = 0; ib < nb; ++ib) {
-        const float d_super = x[ib].d * (1.0f / 255.0f);
+        const float d    = GGML_FP16_TO_FP32(x[ib].d);
+        const float dmin = GGML_FP16_TO_FP32(x[ib].dmin);
         float * yb = y + ib * QK_VEDIC;
 
-        for (int sb = 0; sb < 8; ++sb) {
-            const float eff_d    = d_super * (float)x[ib].scales[sb];
-            const int chunk      = sb >> 1;
-            const int half       = sb & 1;
-            const uint8_t * qptr = x[ib].qs + chunk * 16;
-            const int sh0        = half * 4 + 0;
-            const int sh1        = half * 4 + 2;
+        for (int sb = 0; sb < 16; ++sb) {
+            const uint8_t sc_byte = x[ib].scales[sb];
+            const float dl = d    * (float)(sc_byte & 0x0Fu);
+            const float ml = dmin * (float)(sc_byte >> 4);
+            const uint8_t * qptr = x[ib].qs + (sb >> 2) * 16;
+            const int sh = (sb & 3) * 2;
             for (int lane = 0; lane < 16; ++lane) {
-                const int c0 = (int)((qptr[lane] >> sh0) & 3u);
-                const int c1 = (int)((qptr[lane] >> sh1) & 3u);
-                yb[sb * 32 +      lane] = eff_d * (float)(2 * c0 - 3);
-                yb[sb * 32 + 16 + lane] = eff_d * (float)(2 * c1 - 3);
+                const int q = (int)((qptr[lane] >> sh) & 3u);
+                yb[sb * 16 + lane] = dl * (float)q - ml;
             }
         }
     }
@@ -521,7 +665,7 @@ size_t quantize_vq2_h(const float * GGML_RESTRICT src, void * GGML_RESTRICT dst,
 }
 
 // ---------------------------------------------------------------------------
-// VQ3_H: 3-Bit Sign-Plane Vinculum Weights (108B / 256 elems = 3.375 bpw)
+// VQ3_H (v1.1): 3-Bit Nikhilam Base-Offset Lane-Interleaved (116B / 256 = 3.625 bpw)
 // ---------------------------------------------------------------------------
 
 static void quantize_row_vq3_h_weighted(
@@ -536,42 +680,49 @@ static void quantize_row_vq3_h_weighted(
         const float * xb = x + ib * QK_VEDIC;
         const float * wb = w_imp ? (w_imp + ib * QK_VEDIC) : NULL;
 
-        float alphas[8];
-        float max_alpha = 0.0f;
-        for (int sb = 0; sb < 8; ++sb) {
-            alphas[sb] = vedic_solve_vinculum_scale(xb + sb * 32, wb ? (wb + sb * 32) : NULL, 32, 3);
-            if (alphas[sb] > max_alpha) max_alpha = alphas[sb];
+        float sum_x2 = 0.0f;
+        for (int i = 0; i < QK_VEDIC; ++i) sum_x2 += xb[i] * xb[i];
+        const float sigma2 = sum_x2 * (1.0f / (float)QK_VEDIC);
+
+        float scales[16], mins[16], local_w[16];
+        uint8_t L_tmp[16];
+        for (int sb = 0; sb < 16; ++sb) {
+            const float * xsb = xb + sb * 16;
+            for (int l = 0; l < 16; ++l) {
+                const float xi = xsb[l];
+                local_w[l] = wb ? (wb[sb * 16 + l] * (sigma2 + xi * xi) + 1e-6f) : (sigma2 + xi * xi + 1e-12f);
+            }
+            scales[sb] = vedic_make_nikhilam_quants(16, 7, xsb, local_w, L_tmp, &mins[sb], -0.9f, 0.05f, 36);
         }
 
-        y[ib].d = max_alpha;
+        uint8_t sc_q[16], mn_q[16];
+        const float d_f    = vedic_quantize_super_scales4(scales, sc_q);
+        const float dmin_f = vedic_quantize_super_scales4(mins,   mn_q);
+
+        y[ib].d    = GGML_FP32_TO_FP16(d_f);
+        y[ib].dmin = GGML_FP32_TO_FP16(dmin_f);
+        const float eff_d    = GGML_FP16_TO_FP32(y[ib].d);
+        const float eff_dmin = GGML_FP16_TO_FP32(y[ib].dmin);
+
         memset(y[ib].qs_lo, 0, sizeof(y[ib].qs_lo));
         memset(y[ib].qs_hi, 0, sizeof(y[ib].qs_hi));
 
-        const float inv_max = (max_alpha > 0.0f) ? (255.0f / max_alpha) : 0.0f;
-        for (int sb = 0; sb < 8; ++sb) {
-            int sc = (int)lrintf(alphas[sb] * inv_max);
-            if (sc < 0) sc = 0; else if (sc > 255) sc = 255;
-            y[ib].scales[sb] = (uint8_t)sc;
+        for (int sb = 0; sb < 16; ++sb) {
+            y[ib].scales[sb] = (uint8_t)((sc_q[sb] & 0x0Fu) | ((mn_q[sb] & 0x0Fu) << 4));
+            const float dl  = eff_d    * (float)sc_q[sb];
+            const float ml  = eff_dmin * (float)mn_q[sb];
+            const float idl = (dl > 1e-12f) ? (1.0f / dl) : 0.0f;
 
-            const float eff_d = max_alpha * ((float)sc * (1.0f / 255.0f));
-            const int chunk2  = sb >> 1;      // 0..3 for qs_lo (16B each)
-            const int half2   = sb & 1;
-            uint8_t * qlo     = y[ib].qs_lo + chunk2 * 16;
-            const int sh0     = half2 * 4 + 0;
-            const int sh1     = half2 * 4 + 2;
-
-            // qs_hi: 2 chunks of 16 bytes (128 weights each, 8x16 lanes -> bit 0..7)
-            const int chunk1  = sb >> 2;      // 0 or 1
-            const int grp0    = (sb & 3) * 2 + 0;
-            const int grp1    = (sb & 3) * 2 + 1;
-            uint8_t * qhi     = y[ib].qs_hi + chunk1 * 16;
-
+            uint8_t * qlo = y[ib].qs_lo + (sb >> 2) * 16;
+            const int sh  = (sb & 3) * 2;
+            uint8_t * qhi = y[ib].qs_hi + (sb >> 3) * 16;
+            const int bit = sb & 7;
+            const float * xsb = xb + sb * 16;
             for (int lane = 0; lane < 16; ++lane) {
-                const int c0 = vedic_project_odd_code(xb[sb * 32 +      lane], eff_d, 3);
-                const int c1 = vedic_project_odd_code(xb[sb * 32 + 16 + lane], eff_d, 3);
-                qlo[lane] |= (uint8_t)(((c0 & 3) << sh0) | ((c1 & 3) << sh1));
-                if ((c0 >> 2) & 1) qhi[lane] |= (uint8_t)(1u << grp0);
-                if ((c1 >> 2) & 1) qhi[lane] |= (uint8_t)(1u << grp1);
+                int q = (dl > 1e-12f) ? (int)lrintf((xsb[lane] + ml) * idl) : 0;
+                if (q < 0) q = 0; else if (q > 7) q = 7;
+                qlo[lane] |= (uint8_t)((q & 3) << sh);
+                if ((q >> 2) & 1) qhi[lane] |= (uint8_t)(1u << bit);
             }
         }
     }
@@ -590,23 +741,21 @@ void dequantize_row_vq3_h(const block_vq3_h * GGML_RESTRICT x, float * GGML_REST
     const int64_t nb = k / QK_VEDIC;
 
     for (int64_t ib = 0; ib < nb; ++ib) {
-        const float d_super = x[ib].d * (1.0f / 255.0f);
+        const float d    = GGML_FP16_TO_FP32(x[ib].d);
+        const float dmin = GGML_FP16_TO_FP32(x[ib].dmin);
         float * yb = y + ib * QK_VEDIC;
 
-        for (int sb = 0; sb < 8; ++sb) {
-            const float eff_d   = d_super * (float)x[ib].scales[sb];
-            const uint8_t * qlo = x[ib].qs_lo + (sb >> 1) * 16;
-            const int sh0       = (sb & 1) * 4 + 0;
-            const int sh1       = (sb & 1) * 4 + 2;
-            const uint8_t * qhi = x[ib].qs_hi + (sb >> 2) * 16;
-            const int grp0      = (sb & 3) * 2 + 0;
-            const int grp1      = (sb & 3) * 2 + 1;
-
+        for (int sb = 0; sb < 16; ++sb) {
+            const uint8_t sc_byte = x[ib].scales[sb];
+            const float dl = d    * (float)(sc_byte & 0x0Fu);
+            const float ml = dmin * (float)(sc_byte >> 4);
+            const uint8_t * qlo = x[ib].qs_lo + (sb >> 2) * 16;
+            const int sh  = (sb & 3) * 2;
+            const uint8_t * qhi = x[ib].qs_hi + (sb >> 3) * 16;
+            const int bit = sb & 7;
             for (int lane = 0; lane < 16; ++lane) {
-                const int c0 = (int)((qlo[lane] >> sh0) & 3u) | ((int)((qhi[lane] >> grp0) & 1u) << 2);
-                const int c1 = (int)((qlo[lane] >> sh1) & 3u) | ((int)((qhi[lane] >> grp1) & 1u) << 2);
-                yb[sb * 32 +      lane] = eff_d * (float)(2 * c0 - 7);
-                yb[sb * 32 + 16 + lane] = eff_d * (float)(2 * c1 - 7);
+                const int q = (int)((qlo[lane] >> sh) & 3u) | ((int)((qhi[lane] >> bit) & 1u) << 2);
+                yb[sb * 16 + lane] = dl * (float)q - ml;
             }
         }
     }

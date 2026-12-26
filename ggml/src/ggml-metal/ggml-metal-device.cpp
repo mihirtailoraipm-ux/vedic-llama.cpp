@@ -1329,6 +1329,26 @@ ggml_metal_pipeline_with_params ggml_metal_library_get_pipeline_mul_mv(ggml_meta
                 nsg = N_SG_TQ1_0;
                 nr0 = N_R0_TQ1_0;
             } break;
+        case GGML_TYPE_VQ2_H:
+            {
+                nsg = N_SG_VQ2_H;
+                nr0 = N_R0_VQ2_H;
+            } break;
+        case GGML_TYPE_VQ3_H:
+            {
+                nsg = N_SG_VQ3_H;
+                nr0 = N_R0_VQ3_H;
+            } break;
+        case GGML_TYPE_KV_NQ4_H:
+            {
+                nsg = N_SG_KV_NQ4_H;
+                nr0 = N_R0_KV_NQ4_H;
+            } break;
+        case GGML_TYPE_KV_NQ2_H:
+            {
+                nsg = N_SG_KV_NQ2_H;
+                nr0 = N_R0_KV_NQ2_H;
+            } break;
         default:
             {
                 GGML_LOG_ERROR("Asserting on type %d\n", (int) tsrc0);
@@ -1666,6 +1686,26 @@ ggml_metal_pipeline_with_params ggml_metal_library_get_pipeline_mul_mv_id(ggml_m
             {
                 nsg = N_SG_TQ1_0;
                 nr0 = N_R0_TQ1_0;
+            } break;
+        case GGML_TYPE_VQ2_H:
+            {
+                nsg = N_SG_VQ2_H;
+                nr0 = N_R0_VQ2_H;
+            } break;
+        case GGML_TYPE_VQ3_H:
+            {
+                nsg = N_SG_VQ3_H;
+                nr0 = N_R0_VQ3_H;
+            } break;
+        case GGML_TYPE_KV_NQ4_H:
+            {
+                nsg = N_SG_KV_NQ4_H;
+                nr0 = N_R0_KV_NQ4_H;
+            } break;
+        case GGML_TYPE_KV_NQ2_H:
+            {
+                nsg = N_SG_KV_NQ2_H;
+                nr0 = N_R0_KV_NQ2_H;
             } break;
         default:
             {

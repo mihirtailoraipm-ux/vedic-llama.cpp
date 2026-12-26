@@ -263,8 +263,8 @@ extern "C" {
         GGML_TYPE_PTQ1_0   = 143, // ternary, group 128
         GGML_TYPE_KV_NQ4_H  = 144, // vedic: 4-bit Nikhilam base-offset rotated KV cache (128 elems, 4.25 bpw)
         GGML_TYPE_KV_NQ2_H  = 145, // vedic: 2-bit Nikhilam base-offset rotated KV cache (128 elems, 2.25 bpw)
-        GGML_TYPE_VQ2_H     = 146, // vedic: 2-bit sign-plane Vinculum weights (256 elems, 2.375 bpw)
-        GGML_TYPE_VQ3_H     = 147, // vedic: 3-bit sign-plane Vinculum weights (256 elems, 3.375 bpw)
+        GGML_TYPE_VQ2_H     = 146, // vedic: 2-bit Nikhilam base-offset lane-interleaved weights (256 elems, 2.625 bpw)
+        GGML_TYPE_VQ3_H     = 147, // vedic: 3-bit Nikhilam base-offset lane-interleaved weights (256 elems, 3.625 bpw)
         GGML_TYPE_VTQ1_5_H  = 148, // vedic: 1.58-bit Vinculum ternary weights (256 elems, 5 trits/byte, 1.75 bpw)
         GGML_TYPE_VQ2_S     = 149, // vedic: 2-bit column-strip Vinculum weights for Vilokanam sparse FFN (64 elems, 2.25 bpw)
         GGML_TYPE_VEDIC_LUT = 150, // vedic: internal overflow-safe 16-entry int8 activation LUT block (32 elems)

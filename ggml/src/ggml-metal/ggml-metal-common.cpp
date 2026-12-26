@@ -99,6 +99,10 @@ static bool ggml_metal_mul_mv_mma_type_supported(enum ggml_type type) {
         case GGML_TYPE_IQ4_XS:
         case GGML_TYPE_TQ2_0:
         case GGML_TYPE_F8_E4M3:
+        case GGML_TYPE_VQ2_H:
+        case GGML_TYPE_VQ3_H:
+        case GGML_TYPE_KV_NQ4_H:
+        case GGML_TYPE_KV_NQ2_H:
             return true;
         default:
             return false;
@@ -141,6 +145,7 @@ static int64_t ggml_metal_mul_mv_mma_rows_min(enum ggml_type type) {
         case GGML_TYPE_Q5_0:
         case GGML_TYPE_Q5_1:
         case GGML_TYPE_Q2_K:
+        case GGML_TYPE_VQ2_H:
         case GGML_TYPE_IQ4_NL:
         case GGML_TYPE_MXFP4:
         case GGML_TYPE_NVFP4:

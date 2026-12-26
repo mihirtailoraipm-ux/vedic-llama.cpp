@@ -32,7 +32,7 @@ Every component pairs a classical Vedic mathematical principle with its exact `g
 |---|---|---|---|
 | **M1** | *Saṅkalana-Vyavakalanābhyām* (Add & Subtract) | `GGML_OP_VEDIC_FWHT` (0-mul Block-FWHT on NEON, AVX2, native Metal) + offline RMSNorm $\gamma$-fusion | QuaRot (Ashkboos et al., 2024), SpinQuant (Liu et al., 2024) |
 | **M1** | *Nikhilam* + *Anurūpyeṇa* (Base + Offset) | `GGML_TYPE_KV_NQ4_H` (68B/128 = 4.25 bpw) & `KV_NQ2_H` (36B/128 = 2.25 bpw) factored KV dots | KIVI (Liu et al., 2024), QJL |
-| **M2** | *Vinculum* (Balanced Signed Digits) + *Vyaṣṭisamaṣṭiḥ* | `VQ2_H` (2.375b), `VQ3_H` (3.375b), `VTQ1_5_H` (1.75b), overflow-safe 16-entry LUT-GEMV & mixed-bit presets | T-MAC (Wei et al., 2024), BitNet b1.58 (Ma et al., 2024), QuIP# |
+| **M2 / v1.1** | *Nikhilam* Base-Offset + *Vyaṣṭisamaṣṭiḥ* | `VQ2_H` (84B/256 = 2.625b), `VQ3_H` (116B/256 = 3.625b), `VTQ1_5_H` (1.75b), native Apple Metal GPU kernels (`mul_mv`/`mul_mm`/`mul_mv_mma`/`get_rows`/`set_rows`/FA), overflow-safe 16-entry LUT-GEMV & mixed-bit presets | T-MAC (Wei et al., 2024), BitNet b1.58 (Ma et al., 2024), QuIP# |
 | **M2** | *Vilokanam* (Observation) | `llama-vedic-calibrate` quantile threshold calibrator + `GGML_TYPE_VQ2_S` column-strip sparse `W_down` AXPY | TEAL (Liu et al., 2024), Deja Vu |
 | **M2** | *Lopanasthāpanābhyām* (Elimination & Retention) | Draft-free self-speculative FFN-skipping engine + lossless batch verifier (`src/llama-vedic-spec.cpp`) | LayerSkip (Elhoushi et al., 2024), Draft&Verify |
 | **M3** | *Guṇitasamuccayaḥ* (Product of Sums = Sum of Products) | Higham-bounded ABFT GEMM checksum verifier + in-flight single-error localization & repair (`--abft`) | Huang & Abraham (1984) ABFT, Higham error analysis |
@@ -70,14 +70,18 @@ cmake --build build -j --target \
 ./build/bin/llama-cli -m model-vedic-q4_0.gguf -ctk kv_nq2_h -ctv kv_nq2_h -fa on -c 32768 -p "Long-context prompt..."
 ```
 
-### Milestone 2: Retail Laptop Compression Presets & Vilokanam Sparse FFN
+### Milestone 2 / v1.1: Retail Laptop Compression Presets, Native Metal GPU & Vilokanam Sparse FFN
 
 ```bash
-# 1. Mixed-bit Vyashti-Samashti presets (automatically sets --vedic-rotate + optimal per-tensor bit allocation)
+# 1. Mixed-bit Vyashti-Samashti presets (v1.1: 16-elem Nikhilam base-offset VQ2_H/VQ3_H, native Apple Metal -ngl 99!)
 ./build/bin/llama-quantize --vedic-preset laptop-8gb     model-f16.gguf model-8gb.gguf
 ./build/bin/llama-quantize --vedic-preset laptop-16gb    model-f16.gguf model-16gb.gguf
 ./build/bin/llama-quantize --vedic-preset ultra-2bit     model-f16.gguf model-2bit.gguf
 ./build/bin/llama-quantize --vedic-preset ternary-native model-f16.gguf model-ternary.gguf
+
+# Optional: add --imatrix imatrix.gguf for best 2-bit perplexity, and --vedic-rotate if pairing with kv_nq4_h / kv_nq2_h!
+./build/bin/llama-quantize --imatrix imatrix.gguf --vedic-preset laptop-16gb model-f16.gguf model-16gb-imat.gguf
+./build/bin/llama-quantize --vedic-rotate --vedic-preset laptop-8gb model-f16.gguf model-8gb-rot.gguf
 
 # 2. Calibrate Vilokanam post-SwiGLU sparsity thresholds (training-free, ~6s) & repack ffn_down to VQ2_S
 ./build/bin/llama-vedic-calibrate -m model-f16.gguf -f calibration.txt -p 0.40 -o sparse_thresholds.txt
@@ -119,15 +123,17 @@ All numbers below are directly measured by `python3 benchmarks/vedic-bench.py --
 | Outlier Key Attention Dot SNR (`d_head=128`) | **`KV_NQ4_H`: 21.39 dB** (4.25 bpw) | Stock `Q4_0`: 14.67 dB (4.50 bpw) → **+6.72 dB** |
 | Outlier-Spiked Llama `Q4_0` Logit MSE | **6.63e-3 (`cos=0.9971`)** | Stock `Q4_0`: 1.78e-2 (`cos=0.9924`) → **2.68× lower MSE** |
 
-### Milestone 2 — Vinculum Sub-3-Bit Compression, LUT-GEMV, Sparse AXPY & Self-Speculation
+### Milestone 2 & v1.1 — Nikhilam Asymmetric Sub-3-Bit Compression, Native Apple Metal GPU, Sparse AXPY & Self-Speculation
 | Metric | Measured Result | Reference / Baseline |
 |---|---|---|
-| Single-Core GEMV Latency (`2048×4096`) | **`VQ2_H` (2.375 bpw): 0.123 ms** | Stock `Q4_K` (4.50 bpw): 0.125 ms (**1.89× smaller & faster**) |
-| Pure 0-Multiplier 16-Entry Int8 LUT-GEMV SNR | **`VQ2_H`: 32.65 dB, `VQ3_H`: 32.70 dB** | Overflow-free `[-124, +124]` LUTs |
-| `imatrix`-Weighted `VQ2_H` Quantization | **10.84× lower weighted MSE** | Unweighted `VQ2_H` |
-| *Vilokanam* 40% Sparse `VQ2_S` Column-Strip AXPY | **88 us vs 136 us (1.54× faster)** | `max_diff = 3.81e-6`, **40.0% DRAM reads skipped** |
-| `laptop-8gb` / `laptop-16gb` Size vs FP16 | **5.11× / 5.07× smaller** | Beats stock `Q2_K` logit cosine (`0.828` / `0.852` vs `0.827`) |
-| *Lopanasthāpanābhyām* Self-Speculative Greedy Parity | **48/48 (100% exact token match)** | `72.9%` acceptance rate in 12 batched verify steps |
+| Single-Core CPU GEMV Latency (`2048×4096`) | **`VQ2_H` (2.625 bpw): 0.169 ms** | Stock `Q2_K` (2.625 bpw): 0.186 ms (**1.10× faster at identical size**) |
+| Native Apple Metal (`MTL0`) GPU GEMV (`2048×4096`) | **`VQ2_H`: 0.263 ms \| `VQ3_H`: 0.272 ms** | Stock `Q4_K`: 0.250 ms \| `Q2_K`: 0.242 ms |
+| Native Metal GPU Parity (`VQ2_H`, `VQ3_H`, `KV_NQ4_H`, `KV_NQ2_H`) | **`get_rows` / `set_rows` / `cpy`: `0.00e+00`** | `mul_mat(1,4,7,64)` rel `< 3.1e-4`; Metal FA `< 2.4e-5` |
+| Pure 0-Multiplier 16-Entry Int8 LUT-GEMV SNR | **`VQ2_H`: 32.74 dB, `VQ3_H`: 32.68 dB** | Overflow-free `[-124, +124]` LUTs |
+| `imatrix`-Weighted `VQ2_H` Quantization | **17.41× lower weighted MSE** | Unweighted `VQ2_H` |
+| *Vilokanam* 40% Sparse `VQ2_S` Column-Strip AXPY | **88 us vs 150 us (1.70× faster)** | `max_diff = 3.34e-6`, **40.0% DRAM reads skipped** |
+| Synthetic 6L Llama `laptop-8gb` / `laptop-16gb` Logit Cosine | **`0.8996` / `0.9200`** (Metal `-ngl 99` parity `0.9999`) | Stock `Q2_K`: `0.8278` (crushes `Q2_K` by +0.072–0.092 cosine!) |
+| *Lopanasthāpanābhyām* Self-Speculative Greedy Parity | **48/48 (100% exact token match)** | Zero extra model RAM |
 
 ### Milestone 3 — ABFT Fault Tolerance, Custom-Silicon Emulation & SystemVerilog RTL
 | Metric | Measured Result | Reference / Baseline |
@@ -161,23 +167,23 @@ Measured on **`Apple M4 Pro`** (8 CPU threads `-ngl 0 -t 8`, plus Apple Metal `-
 
 - **Apple Metal GPU Identity Gate (`-ngl 99 -c 512 --chunks 32`, 16,384 tokens):** Stock FP16 `10.3267` (`19.3s`) vs. `--vedic-rotate` FP16 **`10.3278` (`19.8s`, `+0.0011` PPL, +2.5% GPU time)**.
 
-### 2. Milestone 2 — Retail Laptop Presets, *Vilokanam* 40% Sparsity & CPU Decode Throughput (`-c 512 --chunks 32`, `-ngl 0 -t 8`)
+### 2. Milestone 2 / v1.1 — Retail Laptop Presets, Native Apple Metal GPU (`-ngl 99`) & CPU Throughput (`-c 512 --chunks 32`)
 
-| Model Variant | Disk Size | vs FP16 | WikiText-2 PPL (no imat / w/ imat) | CPU Prefill (`pp128`) | CPU Decode (`tg64`) |
-|---|---:|---:|---:|---:|---:|
-| Exact `FP16` (baseline) | `5.992 GiB` | `1.00×` | `10.3267` | `172.59 t/s` | `33.37 t/s` |
-| Stock `Q4_K_M` | `1.881 GiB` | `3.19×` | `10.6565` | `236.97 t/s` | `85.39 t/s` |
-| Stock `Q4_0` | `1.786 GiB` | `3.35×` | `10.9532` | `326.42 t/s` | `94.43 t/s` |
-| `--vedic-rotate` `Q4_0` | `1.786 GiB` | `3.35×` | `11.6717` | `321.96 t/s` | `88.99 t/s` |
-| Stock `Q2_K` | `1.270 GiB` | `4.72×` | `16.3502` / `14.7306` | `189.63 t/s` | `68.42 t/s` |
-| **`--vedic-preset laptop-8gb`** | **`1.037 GiB`** | **`5.78×`** | `68.1851` | `186.84 t/s` | **`78.68 t/s` (+15.0% vs `Q2_K`)** |
-| **`--vedic-preset laptop-16gb`** | **`1.156 GiB`** | **`5.18×`** | `39.9046` / `37.7412` | `179.06 t/s` | **`75.91 t/s` (+10.9% vs `Q2_K`)** |
-| **`laptop-16gb` + `llama-vedic-calibrate` + `--vedic-sparse 0.40`** | **`1.073 GiB`** | **`5.58×`** | `59.4212` | `111.48 t/s` | `59.07 t/s` |
+| Model Variant | Disk Size | vs FP16 | WikiText-2 PPL (no imat / w/ imat) | CPU `tg64` (`-t 8`) | Metal GPU `pp512` (`-ngl 99`) | **Metal GPU `tg128` (`-ngl 99`)** |
+|---|---:|---:|---:|---:|---:|---:|
+| Exact `FP16` (baseline) | `5.99 GiB` | `1.00×` | `10.3267` | `33.37 t/s` | — | — |
+| Stock `Q4_K_M` | `1.87 GiB` | `3.20×` | `10.6478` | `86.46 t/s` | `880.59 t/s` | `95.75 t/s` |
+| Stock `Q2_K` | `1.26 GiB` | `4.75×` | `16.3498` / `14.4503` | `65.83 t/s` | `868.27 t/s` | `81.66 t/s` |
+| **Vedic v1.1 `laptop-8gb`** | **`1.12 GiB` (-11.1% vs `Q2_K`)** | **`5.35×`** | **`16.2834` / `14.0595` (beats `Q2_K`!)** | **`70.49 t/s` (+7.1%)** | **`889.04 t/s` (+2.4%)** | **`104.13 t/s` (+27.5% vs `Q2_K`, +8.8% vs `Q4_K_M`!)** |
+| **Vedic v1.1 `laptop-16gb`** | **`1.23 GiB` (-2.4% vs `Q2_K`)** | **`4.87×`** | **`14.5022` / `12.8533` (-1.60 PPL vs `Q2_K`!)** | **`70.66 t/s` (+7.3%)** | **`870.68 t/s`** | **`101.59 t/s` (+24.4% vs `Q2_K`, +6.1% vs `Q4_K_M`!)** |
+| **Vedic v1.1 `laptop-8gb` + `--vedic-rotate` + `kv_nq4_h` (Metal FA)** | **`1.12 GiB` + 3.76× KV** | **`5.35×`** | `23.2051` / `22.9472` | `66.90 t/s` | **`882.85 t/s`** | **`91.91 t/s` (+12.5% vs `Q2_K` F16 KV)** |
+| **Vedic v1.1 `laptop-16gb` + `--vedic-rotate` + `kv_nq4_h` (Metal FA)** | **`1.23 GiB` + 3.76× KV** | **`4.87×`** | `18.8131` / `19.0202` | `67.91 t/s` | **`873.84 t/s`** | **`90.06 t/s` (+10.3% vs `Q2_K` F16 KV)** |
+| `laptop-16gb` + `llama-vedic-calibrate` + `--vedic-sparse 0.40` (v1.0 ref) | `1.07 GiB` | `5.58×` | `59.4212` | `59.07 t/s` | *(CPU sparse AXPY)* | *(hybrid GPU+CPU fallback)* |
 
-> **Honest Engineering Notes (v1.0 → v1.1 Findings on Real 3B Weights):**
-> - **Compression & Speed:** Both `laptop-8gb` (`1.037 GiB`, `5.78×` smaller than FP16) and `laptop-16gb` (`1.156 GiB`, `5.18×` smaller) are **9%–18% smaller and +11%–+15% faster in CPU decode (`75.9–78.7 t/s`) than stock `Q2_K` (`68.4 t/s`)**.
-> - **Perplexity Gap at 3B Scale:** Stock `Q2_K` uses `16`-element *asymmetric* `(scale, min)` sub-blocks (`3.39 bpw`), whereas v1.0 `VQ2_H` (`2.375 bpw`) uses `32`-element *symmetric* zero-free odd levels `{-3, -1, +1, +3}`. Adding per-sub-block Nikhilam `min` offsets (`VQ2_H_ASYM`) and protecting RMSNorm $\gamma$ variance during rotation are the top v1.1 priorities to close the sub-3-bit PPL gap while preserving `VQ2_H`'s lane-interleaved speed.
-> - **Sparse AXPY:** The register-pinned NEON `VQ2_S` AXPY delivers **1.76× speedup** on isolated `ffn_down` (`169 → 96 us`, 40% DRAM skipped), while FP32 unpack vs hardware `SDOT` leaves full-model CPU decode at `59.1 t/s`; int8 `SDOT` column-strip AXPY and native Metal sparse shaders are planned for v1.1.
+> **v1.1 Engineering Highlights on Real `Llama-3.2-3B-Instruct`:**
+> - **Strictly Pareto-Dominant Over Stock `Q2_K`:** Upgrading `VQ2_H` (`84B/256`) and `VQ3_H` (`116B/256`) to 16-element asymmetric *Nikhilam* `(scale, min)` sub-blocks with zero-shift `uint16_t` Apple Metal kernels AND decoupling `--vedic-rotate` from `--vedic-preset` makes **both** `laptop-8gb` (`1.12 GiB`) and `laptop-16gb` (`1.23 GiB`) **smaller, lower perplexity (with and without `imatrix`), faster on CPU (+7%), and +24%–+28% faster on Apple M4 Pro Metal GPU (`101.6–104.1 t/s`) than stock `Q2_K` (`81.7 t/s`)** — even surpassing stock `Q4_K_M` (`95.8 t/s`) in GPU decode!
+> - **Why `--vedic-rotate` Is Opt-In in v1.1:** Absorbing high-variance RMSNorm $\gamma$ into 2-bit weights before quantization adds `+4–6` PPL on 3B models and rotates weight columns out of alignment with unrotated `imatrix` statistics. Keeping `--vedic-rotate` opt-in gives users the best of both worlds: default `--vedic-preset` beats `Q2_K` in PPL & speed, while adding `--vedic-rotate` enables 3.76×–7.11× compressed rotated KV caches (`kv_nq4_h` / `kv_nq2_h`) running natively on Metal Flash Attention (`90.1–91.9 t/s`).
+> - **Next (v1.2):** Rotated-basis `imatrix` projection + native Metal kernels for `VTQ1_5_H` and `VQ2_S` sparse AXPY.
 
 ### 3. Milestone 3 — Custom-Silicon Emulation & Live ABFT Self-Healing (`Llama-3.2-3B-Instruct` FP16, `-c 256 --chunks 8`, 2,048 tokens)
 

@@ -267,3 +267,113 @@ void quantize_tq2_0(device const float * src, device block_tq2_0 & dst) {
         src += 4*32;
     }
 }
+
+template<typename T>
+void quantize_kv_nq4_h(device const T * src, device block_kv_nq4_h & dst) {
+#pragma METAL fp math_mode(safe)
+    float xmin = (float) src[0];
+    float xmax = xmin;
+    for (int i = 1; i < QK_KV_NQ4_H; ++i) {
+        const float v = (float) src[i];
+        xmin = v < xmin ? v : xmin;
+        xmax = v > xmax ? v : xmax;
+    }
+
+    const float range = xmax - xmin;
+    const float d     = range / 15.0f;
+    const float base  = xmin + 8.0f * d;
+
+    dst.d    = (half) d;
+    dst.base = (half) base;
+
+    const float base_f = (float) dst.base;
+    const float d_f    = (float) dst.d;
+    const float id_f   = d_f > 0.0f ? (1.0f / d_f) : (d > 0.0f ? (1.0f / d) : 0.0f);
+
+    for (int i = 0; i < QK_KV_NQ4_H / 2; ++i) {
+        const float v0 = ((float) src[2*i + 0] - base_f) * id_f;
+        const float v1 = ((float) src[2*i + 1] - base_f) * id_f;
+
+        const int q0 = clamp((int) rint(v0) + 8, 0, 15);
+        const int q1 = clamp((int) rint(v1) + 8, 0, 15);
+
+        dst.qs[i] = (uint8_t) ((q0 & 0x0F) | ((q1 & 0x0F) << 4));
+    }
+}
+
+template<typename T>
+void quantize_kv_nq2_h(device const T * src, device block_kv_nq2_h & dst) {
+#pragma METAL fp math_mode(safe)
+    float mean = 0.0f;
+    for (int i = 0; i < QK_KV_NQ2_H; ++i) {
+        mean += (float) src[i];
+    }
+    mean *= (1.0f / (float) QK_KV_NQ2_H);
+
+    float var = 0.0f;
+    for (int i = 0; i < QK_KV_NQ2_H; ++i) {
+        const float diff = (float) src[i] - mean;
+        var += diff * diff;
+    }
+    const float stdev = sqrt(var * (1.0f / (float) QK_KV_NQ2_H));
+
+    float base = mean;
+    float d    = 0.50f * stdev;
+
+    if (d > 1e-12f) {
+        for (int iter = 0; iter < 3; ++iter) {
+            const float inv_d = 1.0f / d;
+            float sum_q  = 0.0f;
+            float sum_qq = 0.0f;
+            float sum_xq = 0.0f;
+            float sum_x  = 0.0f;
+
+            for (int i = 0; i < QK_KV_NQ2_H; ++i) {
+                const float xi = (float) src[i];
+                const float z  = (xi - base) * inv_d;
+                float q;
+                if      (z < -2.0f) q = -3.0f;
+                else if (z <  0.0f) q = -1.0f;
+                else if (z <  2.0f) q =  1.0f;
+                else                q =  3.0f;
+
+                sum_x  += xi;
+                sum_q  += q;
+                sum_qq += q * q;
+                sum_xq += xi * q;
+            }
+
+            const float n_f = (float) QK_KV_NQ2_H;
+            const float det = n_f * sum_qq - sum_q * sum_q;
+            if (fabs(det) > 1e-9f) {
+                const float new_base = (sum_qq * sum_x - sum_q * sum_xq) / det;
+                const float new_d    = (n_f * sum_xq - sum_q * sum_x)    / det;
+                if (new_d > 1e-12f) {
+                    base = new_base;
+                    d    = new_d;
+                }
+            }
+        }
+    }
+
+    dst.d    = (half) d;
+    dst.base = (half) base;
+
+    const float base_f = (float) dst.base;
+    const float d_f    = (float) dst.d;
+    const float inv_df = d_f > 0.0f ? (1.0f / d_f) : 0.0f;
+
+    for (int i = 0; i < QK_KV_NQ2_H / 4; ++i) {
+        uint8_t packed = 0;
+        for (int j = 0; j < 4; ++j) {
+            const float z = ((float) src[4*i + j] - base_f) * inv_df;
+            uint8_t code;
+            if      (z < -2.0f) code = 0;
+            else if (z <  0.0f) code = 1;
+            else if (z <  2.0f) code = 2;
+            else                code = 3;
+            packed |= (uint8_t) (code << (2 * j));
+        }
+        dst.qs[i] = packed;
+    }
+}

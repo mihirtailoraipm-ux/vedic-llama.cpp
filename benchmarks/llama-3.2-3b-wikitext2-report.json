@@ -303,5 +303,57 @@
       "kv_nq4_h": 476.0,
       "kv_nq2_h": 252.0
     }
+  },
+  "v1_1_metal_and_asym_vq2": {
+    "notes": "v1.1 upgrades: 16-element asymmetric Nikhilam (scale, min) VQ2_H (84B) & VQ3_H (116B) + native Apple Silicon Metal GPU kernels (-ngl 99, -fa on) + opt-in --vedic-rotate decoupled from --vedic-preset.",
+    "Stock Q4_K_M": {
+      "size_gib": 1.87,
+      "ppl_metal": 10.6478,
+      "metal_pp512_tps": 880.59,
+      "metal_tg128_tps": 95.75,
+      "cpu_pp128_tps": 242.87,
+      "cpu_tg64_tps": 86.46
+    },
+    "Stock Q2_K": {
+      "size_gib": 1.26,
+      "ppl_metal": 16.3498,
+      "ppl_metal_imatrix": 14.4503,
+      "metal_pp512_tps": 868.27,
+      "metal_tg128_tps": 81.66,
+      "cpu_pp128_tps": 192.75,
+      "cpu_tg64_tps": 65.83
+    },
+    "Vedic v1.1 laptop-8gb": {
+      "size_gib": 1.12,
+      "ppl_metal": 16.2834,
+      "ppl_metal_imatrix": 14.0595,
+      "metal_pp512_tps": 889.04,
+      "metal_tg128_tps": 104.13,
+      "cpu_pp128_tps": 185.18,
+      "cpu_tg64_tps": 70.49
+    },
+    "Vedic v1.1 laptop-16gb": {
+      "size_gib": 1.23,
+      "ppl_metal": 14.5022,
+      "ppl_metal_imatrix": 12.8533,
+      "metal_pp512_tps": 870.68,
+      "metal_tg128_tps": 101.59,
+      "cpu_pp128_tps": 181.76,
+      "cpu_tg64_tps": 70.66
+    },
+    "Vedic v1.1 laptop-8gb + --vedic-rotate + KV_NQ4_H (Metal FA)": {
+      "size_gib": 1.12,
+      "ppl_metal": 23.2051,
+      "ppl_metal_imatrix": 22.9472,
+      "metal_pp512_tps": 882.85,
+      "metal_tg128_tps": 91.91
+    },
+    "Vedic v1.1 laptop-16gb + --vedic-rotate + KV_NQ4_H (Metal FA)": {
+      "size_gib": 1.23,
+      "ppl_metal": 18.8131,
+      "ppl_metal_imatrix_kv_nq4_h": 19.0202,
+      "metal_pp512_tps": 873.84,
+      "metal_tg128_tps": 90.06
+    }
   }
 }

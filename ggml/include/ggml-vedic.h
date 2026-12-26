@@ -61,22 +61,28 @@ typedef struct {
 
 #define QK_VEDIC 256  // 8 sub-blocks of 32 weights (Vyashti-Samashti)
 
-// 2-bit Vinculum Packed Block: w = d * (scales[sb]/255.0f) * (2*c - 3), c in {0..3} -> {-3,-1,+1,+3}
-// Lane-interleaved 64-weight chunks (4 weights/byte): 4 vector loads unpack all 256 weights with zero shuffles!
-// Size: 4 + 8 + 64 = 76 bytes / 256 weights = 2.375 bpw
+// 2-bit Nikhilam Base-Offset Lane-Interleaved Block (v1.1):
+//   16 sub-blocks of 16 weights: w[sb*16 + l] = (d * sc[sb]) * q - (dmin * mn[sb]), q in {0..3}
+//   scales[sb]: lo4 = sc in [0..15], hi4 = mn in [0..15]
+//   qs[64]: 4 chunks x 16 bytes, lane-interleaved 4x16 sub-blocks (zero shuffles on NEON/AVX2/Metal!)
+// Size: 2 + 2 + 16 + 64 = 84 bytes / 256 weights = 2.625 bpw (same size as Q2_K!)
 typedef struct {
-    float   d;                      // FP32 super-block scale (Samashti / Whole)
-    uint8_t scales[8];              // 8 x uint8 sub-block scales (Vyashti / Parts; 0..255)
-    uint8_t qs[QK_VEDIC / 4];       // 64 bytes: 4 chunks x 16 bytes, bits [0..1],[2..3],[4..5],[6..7] = 4x16 lanes
+    ggml_fp16_t d;                  // FP16 super-block scale (Samashti / Whole)
+    ggml_fp16_t dmin;               // FP16 super-block Nikhilam base-offset scale
+    uint8_t     scales[16];         // 16 x packed 4-bit (sc = lo4, mn = hi4) for 16x16 sub-blocks
+    uint8_t     qs[QK_VEDIC / 4];   // 64 bytes: 4 chunks x 16B, bits [0..1],[2..3],[4..5],[6..7] = 4x16 lanes
 } block_vq2_h;
 
-// 3-bit Vinculum Packed Block: w = d * (scales[sb]/255.0f) * (2*c - 7), c in {0..7} -> {-7,-5,-3,-1,+1,+3,+5,+7}
-// Size: 4 + 8 + 64 + 32 = 108 bytes / 256 weights = 3.375 bpw
+// 3-bit Nikhilam Base-Offset Lane-Interleaved Block (v1.1):
+//   16 sub-blocks of 16 weights: w[sb*16 + l] = (d * sc[sb]) * q - (dmin * mn[sb]), q in {0..7}
+//   qs_lo[64]: low 2 bits (4 chunks x 16B); qs_hi[32]: high 1 bit (2 chunks x 16B, bits 0..7 = 8x16 lanes)
+// Size: 2 + 2 + 16 + 64 + 32 = 116 bytes / 256 weights = 3.625 bpw
 typedef struct {
-    float   d;                      // FP32 super-block scale
-    uint8_t scales[8];              // 8 x uint8 sub-block scales (0..255)
-    uint8_t qs_lo[QK_VEDIC / 4];    // 64 bytes: low 2 bits (lane-interleaved 64-weight chunks)
-    uint8_t qs_hi[QK_VEDIC / 8];    // 32 bytes: high 1 bit (lane-interleaved 128-weight chunks, 8x16 lanes)
+    ggml_fp16_t d;                  // FP16 super-block scale
+    ggml_fp16_t dmin;               // FP16 super-block Nikhilam base-offset scale
+    uint8_t     scales[16];         // 16 x packed 4-bit (sc = lo4, mn = hi4) for 16x16 sub-blocks
+    uint8_t     qs_lo[QK_VEDIC / 4];// 64 bytes: low 2 bits (lane-interleaved 4x16 sub-blocks/chunk)
+    uint8_t     qs_hi[QK_VEDIC / 8];// 32 bytes: high 1 bit (lane-interleaved 8x16 sub-blocks/chunk)
 } block_vq3_h;
 
 // 1.58-bit Vinculum Ternary Block: w = d * t_i, t_i in {-1, 0, +1}, 5 trits/byte (3^5 = 243 < 256)
@@ -109,16 +115,16 @@ typedef struct {
 #ifdef __cplusplus
 static_assert(sizeof(block_kv_nq4_h)    == 68,  "block_kv_nq4_h must be 68 bytes (4.25 bpw)");
 static_assert(sizeof(block_kv_nq2_h)    == 36,  "block_kv_nq2_h must be 36 bytes (2.25 bpw)");
-static_assert(sizeof(block_vq2_h)       == 76,  "block_vq2_h must be 76 bytes (2.375 bpw)");
-static_assert(sizeof(block_vq3_h)       == 108, "block_vq3_h must be 108 bytes (3.375 bpw)");
+static_assert(sizeof(block_vq2_h)       == 84,  "block_vq2_h must be 84 bytes (2.625 bpw)");
+static_assert(sizeof(block_vq3_h)       == 116, "block_vq3_h must be 116 bytes (3.625 bpw)");
 static_assert(sizeof(block_vtq1_5_h)    == 56,  "block_vtq1_5_h must be 56 bytes (1.75 bpw)");
 static_assert(sizeof(block_vq2_s_col)   == 18,  "block_vq2_s_col must be 18 bytes (2.25 bpw)");
 static_assert(sizeof(block_vedic_lut)   == 168, "block_vedic_lut must be 168 bytes");
 #else
 _Static_assert(sizeof(block_kv_nq4_h)   == 68,  "block_kv_nq4_h must be 68 bytes (4.25 bpw)");
 _Static_assert(sizeof(block_kv_nq2_h)   == 36,  "block_kv_nq2_h must be 36 bytes (2.25 bpw)");
-_Static_assert(sizeof(block_vq2_h)      == 76,  "block_vq2_h must be 76 bytes (2.375 bpw)");
-_Static_assert(sizeof(block_vq3_h)      == 108, "block_vq3_h must be 108 bytes (3.375 bpw)");
+_Static_assert(sizeof(block_vq2_h)      == 84,  "block_vq2_h must be 84 bytes (2.625 bpw)");
+_Static_assert(sizeof(block_vq3_h)      == 116, "block_vq3_h must be 116 bytes (3.625 bpw)");
 _Static_assert(sizeof(block_vtq1_5_h)   == 56,  "block_vtq1_5_h must be 56 bytes (1.75 bpw)");
 _Static_assert(sizeof(block_vq2_s_col)  == 18,  "block_vq2_s_col must be 18 bytes (2.25 bpw)");
 _Static_assert(sizeof(block_vedic_lut)  == 168, "block_vedic_lut must be 168 bytes");

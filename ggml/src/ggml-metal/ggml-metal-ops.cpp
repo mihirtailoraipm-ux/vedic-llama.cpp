@@ -2904,6 +2904,8 @@ static int ggml_metal_op_mul_mat_impl(ggml_metal_op_t ctx, int idx) {
            op->src[0]->type == GGML_TYPE_Q6_K ||
            op->src[0]->type == GGML_TYPE_Q2_K ||
            op->src[0]->type == GGML_TYPE_Q3_K ||
+           op->src[0]->type == GGML_TYPE_VQ2_H ||
+           op->src[0]->type == GGML_TYPE_VQ3_H ||
            false) && (ne11 >= 4 && ne11 <= 8)
          )
         )
@@ -3467,6 +3469,11 @@ static ggml_type ggml_metal_op_flash_attn_ext_kv_type(const ggml_tensor * op) {
 
     if (!ggml_is_quantized(type)) {
         return type;
+    }
+
+    // Vedic KV formats always dequantize to F16 scratch via kernel_flash_attn_ext_kv_*_f16
+    if (type == GGML_TYPE_KV_NQ4_H || type == GGML_TYPE_KV_NQ2_H) {
+        return GGML_TYPE_F16;
     }
 
     const bool has_rows = op->src[5] != nullptr;

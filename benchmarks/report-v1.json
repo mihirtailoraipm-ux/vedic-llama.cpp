@@ -7,7 +7,7 @@
     "cpu": "Apple M4 Pro",
     "cores": 12,
     "ram_gib": 24.0,
-    "timestamp_utc": "2026-12-26 05:03:13 UTC"
+    "timestamp_utc": "2026-12-26 05:46:41 UTC"
   },
   "milestone": "all",
   "summary": {
@@ -15,8 +15,8 @@
     "total": 11
   },
   "metrics": {
-    "vq2_h_gemv_ms": "0.121",
-    "q4_k_gemv_ms": "0.123",
+    "vq2_h_gemv_ms": "0.181",
+    "q4_k_gemv_ms": "0.137",
     "metal_max_diff": "0.00e+00",
     "abft_live_cos": "1.00000000",
     "rtl_match_ratio": "26745/26745"
@@ -42,17 +42,17 @@
       "cmd": "build/bin/test-vedic-quants",
       "returncode": 0,
       "passed": true,
-      "elapsed_s": 0.429,
+      "elapsed_s": 1.337,
       "highlights": [
         "[PASS] Struct sizes verified: KV_NQ4_H=68B (4.25 bpw), KV_NQ2_H=36B (2.25 bpw)",
         "[PASS] Adversarial edge cases (zero & constant blocks)",
         "[PASS] Factored Nikhilam dot-product exactness: KV_NQ4_H max_rel=9.16e-06, KV_NQ2_H max_rel=6.41e-06",
-        "[PASS] Milestone 2 struct sizes: VQ2_H=76B (2.375b), VQ3_H=108B (3.375b), VTQ1_5_H=56B (1.75b), VQ2_S=18B (2.25b)",
-        "[PASS] Bijection exact round-trips: VQ2_H=0.00e+00, VQ3_H=0.00e+00, VTQ1_5_H=0.00e+00",
+        "[PASS] Milestone 2/v1.1 struct sizes: VQ2_H=84B (2.625b), VQ3_H=116B (3.625b), VTQ1_5_H=56B (1.75b), VQ2_S=18B (2.25b)",
+        "[PASS] Bijection exact round-trips: VQ2_H=1.83e-04, VQ3_H=4.27e-04, VTQ1_5_H=0.00e+00",
         "[PASS] Overflow-safe 16-entry int8 LUT bounds ([-124,+124]) & negation symmetry verified",
-        "[PASS] imatrix weighted VQ2_H: weighted MSE 387.7760 -> 35.7816 (10.84x lower!)",
-        "[PASS] 16-row 0-mul LUT-GEMV vs Q8_K Nikhilam SDOT SNR: VQ2_H=32.65 dB, VQ3_H=32.69 dB",
-        "[PASS] Vilokanam Sparse AXPY (1024x2048, 40.0% skipped): max_diff=3.34e-06 | 152 us -> 89 us (1.70x faster, 40.0% DRAM skipped!)",
+        "[PASS] imatrix weighted VQ2_H: weighted MSE 220.8967 -> 12.6847 (17.41x lower!)",
+        "[PASS] 16-row 0-mul LUT-GEMV vs Q8_K Nikhilam SDOT SNR: VQ2_H=32.74 dB, VQ3_H=32.68 dB",
+        "[PASS] Vilokanam Sparse AXPY (1024x2048, 40.0% skipped): max_diff=3.34e-06 | 165 us -> 99 us (1.67x faster, 40.0% DRAM skipped!)",
         "ALL vedic-quants TESTS PASSED!"
       ]
     },
@@ -61,11 +61,17 @@
       "cmd": "build/bin/test-vedic-ggml-op",
       "returncode": 0,
       "passed": true,
-      "elapsed_s": 0.109,
+      "elapsed_s": 1.422,
       "highlights": [
         "[PASS] 4-thread GGML_OP_VEDIC_FWHT round-trip (3072x8): max_err=4.77e-07",
         "[PASS] End-to-End GGML Graph Attention Q*K^T SNR:",
         "[PASS] Native GPU (MTL0) == CPU GGML_OP_VEDIC_FWHT across B=16..512 (3D fwd+inv): max_diff=0.00e+00",
+        "[PASS] Native GPU (MTL0) vq2_h   : mul_mat(1,4,7,64) rel_err=2.96e-04 cos_cpu=0.999975 | get_rows_err=0.00e+00",
+        "[PASS] Native GPU (MTL0) vq3_h   : mul_mat(1,4,7,64) rel_err=2.92e-04 cos_cpu=0.999963 | get_rows_err=0.00e+00",
+        "[PASS] Native GPU (MTL0) kv_nq4_h: mul_mat(1,4,7,64) rel_err=3.04e-04 cos_cpu=1.000000 | get_rows_err=0.00e+00",
+        "[PASS] Native GPU (MTL0) kv_nq2_h: mul_mat(1,4,7,64) rel_err=2.82e-04 cos_cpu=1.000000 | get_rows_err=0.00e+00",
+        "[PASS] Native GPU (MTL0) kv_nq4_h: set_rows+cpy_diff=0.00e+00 | flash_attn_ext(n_q=1,32)_diff=2.32e-05",
+        "[PASS] Native GPU (MTL0) kv_nq2_h: set_rows+cpy_diff=0.00e+00 | flash_attn_ext(n_q=1,32)_diff=1.93e-05",
         "ALL GGML OP & KV GRAPH TESTS PASSED!"
       ]
     },
@@ -74,7 +80,7 @@
       "cmd": "build/bin/test-vedic-e2e-m1",
       "returncode": 0,
       "passed": true,
-      "elapsed_s": 0.249,
+      "elapsed_s": 0.244,
       "highlights": [
         "[PASS] FP16 Identity Gate (untied, full rot):   max_diff=4.4814e-03, cos=0.99999910",
         "[PASS] FP16 Identity Gate (untied, ADR-003 sp): max_diff=4.1494e-03, cos=0.99999918",
@@ -96,14 +102,15 @@
       "cmd": "build/bin/test-vedic-e2e-m2",
       "returncode": 0,
       "passed": true,
-      "elapsed_s": 0.564,
+      "elapsed_s": 0.96,
       "highlights": [
-        "[PASS] Preset laptop-8gb    : 4.51 MiB (5.11x smaller than FP16, 1.51x smaller than Q4_K_M) | cos=0.826579",
-        "[PASS] Preset laptop-16gb   : 4.64 MiB (4.96x smaller than FP16, 1.46x smaller than Q4_K_M) | cos=0.850961",
-        "[PASS] Preset ultra-2bit    : 4.36 MiB (5.28x smaller than FP16, 1.56x smaller than Q4_K_M) | cos=0.759834",
-        "[PASS] Preset ternary-native: 2.64 MiB (8.74x smaller than FP16, 2.58x smaller than Q4_K_M) | cos=0.417157",
-        "[PASS] Vilokanam 40% Sparse Column-Strip VQ2_S E2E (tau[0]=0.0583..tau[5]=0.0560): cos=0.830494",
-        "[PASS] Lopanasthapanabhyam Self-Speculative Greedy Match: 48/48 (100%!) | drafted=56, accepted=35 (62.5%), steps=14",
+        "[PASS] Preset laptop-8gb    : 4.87 MiB (4.73x smaller than FP16, 1.39x smaller than Q4_K_M) | cos=0.899612",
+        "[PASS] Preset laptop-16gb   : 4.99 MiB (4.61x smaller than FP16, 1.36x smaller than Q4_K_M) | cos=0.919967",
+        "[PASS] Preset ultra-2bit    : 4.70 MiB (4.91x smaller than FP16, 1.45x smaller than Q4_K_M) | cos=0.869831",
+        "[PASS] Preset ternary-native: 2.64 MiB (8.74x smaller than FP16, 2.58x smaller than Q4_K_M) | cos=0.417137",
+        "[PASS] Vilokanam 40% Sparse Column-Strip VQ2_S E2E (tau[0]=0.0583..tau[5]=0.0560): cos=0.878981",
+        "[PASS] Native GPU Offload (-ngl 99) E2E Parity vs CPU:",
+        "[PASS] Lopanasthapanabhyam Self-Speculative Greedy Match: 48/48 (100%!) | drafted=124, accepted=20 (16.1%), steps=31",
         "ALL MILESTONE 2 E2E GATES PASSED!"
       ]
     },
@@ -112,7 +119,7 @@
       "cmd": "build/bin/test-vedic-abft",
       "returncode": 0,
       "passed": true,
-      "elapsed_s": 0.356,
+      "elapsed_s": 0.394,
       "highlights": [
         "[PASS] Clean GEMM stress test: 0 / 1000 false positives (0.00%)",
         "[PASS] SDC Fault Injection (1000 trials): detected=1000/1000 (100.0%), exact repair=1000/1000 (100.0%), worst post-repair err=3.81e-05",
@@ -138,7 +145,7 @@
       "cmd": "build/bin/test-vedic-e2e-m3",
       "returncode": 0,
       "passed": true,
-      "elapsed_s": 0.107,
+      "elapsed_s": 0.108,
       "highlights": [
         "[PASS] Live ABFT In-Flight Repair (--abft=correct --abft-inject-sdc=1.0):",
         "[PASS] Live Silicon MAC Emulation on Llama:",
@@ -152,7 +159,7 @@
       "cmd": "python3 tests/test-rtl-equivalence.py",
       "returncode": 0,
       "passed": true,
-      "elapsed_s": 0.164,
+      "elapsed_s": 0.173,
       "highlights": [
         "[PASS] vedic_nikhilam3_bf16_mul: 26745/26745 (100.000%) BIT-FOR-BIT match vs libggml-base!",
         "[PASS] vedic_duplex_squarer: exact on 256/256 (8-bit) + 10,000/10,000 (16-bit) + 24-bit! AND gates: 8b=28/64 (-56.2%), 16b=120/256 (-53.1%), 24b=276/576 (-52.1%)",
@@ -166,7 +173,7 @@
       "cmd": "build/bin/test-quantize-fns",
       "returncode": 0,
       "passed": true,
-      "elapsed_s": 14.077,
+      "elapsed_s": 15.425,
       "highlights": []
     },
     {
@@ -174,7 +181,7 @@
       "cmd": "build/bin/test-gguf",
       "returncode": 0,
       "passed": true,
-      "elapsed_s": 0.203,
+      "elapsed_s": 0.121,
       "highlights": []
     }
   ]

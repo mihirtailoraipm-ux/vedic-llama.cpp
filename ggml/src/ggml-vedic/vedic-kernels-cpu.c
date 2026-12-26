@@ -224,9 +224,10 @@ void ggml_vec_dot_kv_nq2_h_f32(
 }
 
 // ---------------------------------------------------------------------------
-// Milestone 2: Lane-Interleaved Nikhilam SDOT / AVX2 Dot Products
-//   VQ2_H (76B / 256 = 2.375 bpw): 4 loads + 24 shifts + 16 SDOT per 256 weights!
-//   Nikhilam factoring: w = 2*c - 3 => sum(w*a) = 2*dot(c, a) - 3*bsum!
+// Milestone 2 / v1.1: Lane-Interleaved Nikhilam Base-Offset SDOT / AVX2 Dot Products
+//   VQ2_H (84B / 256 = 2.625 bpw) & VQ3_H (116B / 256 = 3.625 bpw)
+//   16 sub-blocks of 16 weights: w = (d*sc)*q - (dmin*mn)
+//   Factored dot: y.d * (d * sum_{sb=0..15} sc[sb]*dot(q_sb, y_sb) - dmin * sum_{sb=0..15} mn[sb]*y.bsums[sb])
 // ---------------------------------------------------------------------------
 
 void ggml_vec_dot_vq2_h_vedic_lut(
@@ -243,11 +244,10 @@ void ggml_vec_dot_vq2_h_vedic_lut(
 
 #if defined(__ARM_NEON) && defined(__aarch64__) && defined(__ARM_FEATURE_DOTPROD)
     const uint8x16_t m3  = vdupq_n_u8(0x03);
-    const int32x4_t  vp2 = vdupq_n_s32( 2);
-    const int32x4_t  vm3 = vdupq_n_s32(-3);
+    const uint8x16_t m0f = vdupq_n_u8(0x0F);
 #elif defined(__AVX2__)
     const __m128i m3_128 = _mm_set1_epi8(0x03);
-    const __m256i ones   = _mm256_set1_epi16(1);
+    const __m128i ones16 = _mm_set1_epi16(1);
 #endif
 
     for (int r = 0; r < nrc; ++r) {
@@ -257,98 +257,103 @@ void ggml_vec_dot_vq2_h_vedic_lut(
         float sumf = 0.0f;
 
 #if defined(__ARM_NEON) && defined(__aarch64__) && defined(__ARM_FEATURE_DOTPROD)
-        #define VEDIC_VQ2_CHUNK64(Q_VEC, YQS_PTR, ACC_A, ACC_B)                                            \
-            do {                                                                                           \
-                const int8x16_t _w0 = vreinterpretq_s8_u8(vandq_u8((Q_VEC), m3));                          \
-                const int8x16_t _w1 = vreinterpretq_s8_u8(vandq_u8(vshrq_n_u8((Q_VEC), 2), m3));           \
-                const int8x16_t _w2 = vreinterpretq_s8_u8(vandq_u8(vshrq_n_u8((Q_VEC), 4), m3));           \
-                const int8x16_t _w3 = vreinterpretq_s8_u8(vshrq_n_u8((Q_VEC), 6));                         \
-                (ACC_A) = vdotq_s32(vdotq_s32(vdupq_n_s32(0), _w0, vld1q_s8((YQS_PTR) +  0)),              \
-                                                              _w1, vld1q_s8((YQS_PTR) + 16));              \
-                (ACC_B) = vdotq_s32(vdotq_s32(vdupq_n_s32(0), _w2, vld1q_s8((YQS_PTR) + 32)),              \
-                                                              _w3, vld1q_s8((YQS_PTR) + 48));              \
+        for (int ib = 0; ib < nb; ++ib) {
+            const float d    = GGML_FP16_TO_FP32(x[ib].d);
+            const float dmin = GGML_FP16_TO_FP32(x[ib].dmin);
+
+            const uint8x16_t sc_raw = vld1q_u8(x[ib].scales);
+            const uint8x16_t sc8    = vandq_u8(sc_raw, m0f);
+            const uint8x16_t mn8    = vshrq_n_u8(sc_raw, 4);
+
+            // All 16 Nikhilam base-offset min terms in 3 vector multiply-accumulates!
+            const int16x8_t mn_lo = vreinterpretq_s16_u16(vmovl_u8(vget_low_u8(mn8)));
+            const int16x8_t mn_hi = vreinterpretq_s16_u16(vmovl_high_u8(mn8));
+            const int16x8_t bs_lo = vld1q_s16(y[ib].bsums + 0);
+            const int16x8_t bs_hi = vld1q_s16(y[ib].bsums + 8);
+            int32x4_t min_v = vmlal_s16(vmull_s16(vget_low_s16(mn_lo),  vget_low_s16(bs_lo)),
+                                                  vget_high_s16(mn_lo), vget_high_s16(bs_lo));
+            min_v = vmlal_s16(min_v, vget_low_s16(mn_hi),  vget_low_s16(bs_hi));
+            min_v = vmlal_s16(min_v, vget_high_s16(mn_hi), vget_high_s16(bs_hi));
+
+            const uint16x8_t sc_lo16 = vmovl_u8(vget_low_u8(sc8));
+            const uint16x8_t sc_hi16 = vmovl_high_u8(sc8);
+            const int32x4_t sc0 = vreinterpretq_s32_u32(vmovl_u16(vget_low_u16(sc_lo16)));
+            const int32x4_t sc1 = vreinterpretq_s32_u32(vmovl_high_u16(sc_lo16));
+            const int32x4_t sc2 = vreinterpretq_s32_u32(vmovl_u16(vget_low_u16(sc_hi16)));
+            const int32x4_t sc3 = vreinterpretq_s32_u32(vmovl_high_u16(sc_hi16));
+
+            const int8_t * yqs = y[ib].qs;
+            int32x4_t sum_sc_v = vdupq_n_s32(0);
+
+#define VEDIC_VQ2_CHUNK(C, SCV)                                                               \
+            do {                                                                              \
+                const uint8x16_t qc = vld1q_u8(x[ib].qs + (C) * 16);                          \
+                const int8x16_t  w0 = vreinterpretq_s8_u8(vandq_u8(qc, m3));                  \
+                const int8x16_t  w1 = vreinterpretq_s8_u8(vandq_u8(vshrq_n_u8(qc, 2), m3));   \
+                const int8x16_t  w2 = vreinterpretq_s8_u8(vandq_u8(vshrq_n_u8(qc, 4), m3));   \
+                const int8x16_t  w3 = vreinterpretq_s8_u8(vshrq_n_u8(qc, 6));                 \
+                const int32x4_t  a0 = vdotq_s32(vdupq_n_s32(0), w0, vld1q_s8(yqs + (C) * 64 +  0)); \
+                const int32x4_t  a1 = vdotq_s32(vdupq_n_s32(0), w1, vld1q_s8(yqs + (C) * 64 + 16)); \
+                const int32x4_t  a2 = vdotq_s32(vdupq_n_s32(0), w2, vld1q_s8(yqs + (C) * 64 + 32)); \
+                const int32x4_t  a3 = vdotq_s32(vdupq_n_s32(0), w3, vld1q_s8(yqs + (C) * 64 + 48)); \
+                const int32x4_t  dots4 = vpaddq_s32(vpaddq_s32(a0, a1), vpaddq_s32(a2, a3));  \
+                sum_sc_v = vmlaq_s32(sum_sc_v, dots4, (SCV));                                 \
             } while (0)
 
-        for (int ib = 0; ib < nb; ++ib) {
-            const uint8x16_t q0 = vld1q_u8(x[ib].qs +  0);
-            const uint8x16_t q1 = vld1q_u8(x[ib].qs + 16);
-            const uint8x16_t q2 = vld1q_u8(x[ib].qs + 32);
-            const uint8x16_t q3 = vld1q_u8(x[ib].qs + 48);
-            const int8_t * yqs  = y[ib].qs;
+            VEDIC_VQ2_CHUNK(0, sc0);
+            VEDIC_VQ2_CHUNK(1, sc1);
+            VEDIC_VQ2_CHUNK(2, sc2);
+            VEDIC_VQ2_CHUNK(3, sc3);
+#undef VEDIC_VQ2_CHUNK
 
-            int32x4_t a0, a1, a2, a3, a4, a5, a6, a7;
-            VEDIC_VQ2_CHUNK64(q0, yqs +   0, a0, a1);
-            VEDIC_VQ2_CHUNK64(q1, yqs +  64, a2, a3);
-            VEDIC_VQ2_CHUNK64(q2, yqs + 128, a4, a5);
-            VEDIC_VQ2_CHUNK64(q3, yqs + 192, a6, a7);
-
-            const int32x4_t s03  = vpaddq_s32(vpaddq_s32(a0, a1), vpaddq_s32(a2, a3));
-            const int32x4_t s47  = vpaddq_s32(vpaddq_s32(a4, a5), vpaddq_s32(a6, a7));
-            const int32x4_t bs03 = vpaddlq_s16(vld1q_s16(y[ib].bsums + 0));
-            const int32x4_t bs47 = vpaddlq_s16(vld1q_s16(y[ib].bsums + 8));
-
-            const int32x4_t dot03 = vmlaq_s32(vmulq_s32(s03, vp2), bs03, vm3);
-            const int32x4_t dot47 = vmlaq_s32(vmulq_s32(s47, vp2), bs47, vm3);
-
-            const uint16x8_t sc16 = vmovl_u8(vld1_u8(x[ib].scales));
-            const int32x4_t  sc03 = vreinterpretq_s32_u32(vmovl_u16(vget_low_u16(sc16)));
-            const int32x4_t  sc47 = vreinterpretq_s32_u32(vmovl_high_u16(sc16));
-
-            const int32x4_t blk_v = vmlaq_s32(vmulq_s32(dot03, sc03), dot47, sc47);
-            sumf += ((x[ib].d * (1.0f / 255.0f)) * y[ib].d) * (float)vaddvq_s32(blk_v);
+            sumf += y[ib].d * (d * (float)vaddvq_s32(sum_sc_v) - dmin * (float)vaddvq_s32(min_v));
         }
-        #undef VEDIC_VQ2_CHUNK64
 #elif defined(__AVX2__)
         for (int ib = 0; ib < nb; ++ib) {
-            int32_t blk_sum = 0;
-            for (int chunk = 0; chunk < 4; ++chunk) {
-                const __m128i q  = _mm_loadu_si128((const __m128i *)(x[ib].qs + chunk * 16));
-                const __m128i w0 = _mm_and_si128(q, m3_128);
-                const __m128i w1 = _mm_and_si128(_mm_srli_epi16(q, 2), m3_128);
-                const __m128i w2 = _mm_and_si128(_mm_srli_epi16(q, 4), m3_128);
-                const __m128i w3 = _mm_and_si128(_mm_srli_epi16(q, 6), m3_128);
-
-                const __m256i w01 = _mm256_inserti128_si256(_mm256_castsi128_si256(w0), w1, 1);
-                const __m256i w23 = _mm256_inserti128_si256(_mm256_castsi128_si256(w2), w3, 1);
-                const __m256i y01 = _mm256_loadu_si256((const __m256i *)(y[ib].qs + chunk * 64 +  0));
-                const __m256i y23 = _mm256_loadu_si256((const __m256i *)(y[ib].qs + chunk * 64 + 32));
-
-                const __m256i p01 = _mm256_madd_epi16(_mm256_maddubs_epi16(w01, y01), ones);
-                const __m256i p23 = _mm256_madd_epi16(_mm256_maddubs_epi16(w23, y23), ones);
-
-                __m128i s01 = _mm_add_epi32(_mm256_castsi256_si128(p01), _mm256_extracti128_si256(p01, 1));
-                s01 = _mm_add_epi32(s01, _mm_srli_si128(s01, 8));
-                s01 = _mm_add_epi32(s01, _mm_srli_si128(s01, 4));
-                __m128i s23 = _mm_add_epi32(_mm256_castsi256_si128(p23), _mm256_extracti128_si256(p23, 1));
-                s23 = _mm_add_epi32(s23, _mm_srli_si128(s23, 8));
-                s23 = _mm_add_epi32(s23, _mm_srli_si128(s23, 4));
-
-                const int sb0 = 2 * chunk + 0;
-                const int sb1 = 2 * chunk + 1;
-                const int32_t bs0 = (int32_t)y[ib].bsums[2 * sb0] + (int32_t)y[ib].bsums[2 * sb0 + 1];
-                const int32_t bs1 = (int32_t)y[ib].bsums[2 * sb1] + (int32_t)y[ib].bsums[2 * sb1 + 1];
-                blk_sum += (int32_t)x[ib].scales[sb0] * (2 * _mm_cvtsi128_si32(s01) - 3 * bs0)
-                         + (int32_t)x[ib].scales[sb1] * (2 * _mm_cvtsi128_si32(s23) - 3 * bs1);
+            const float d    = GGML_FP16_TO_FP32(x[ib].d);
+            const float dmin = GGML_FP16_TO_FP32(x[ib].dmin);
+            int32_t sum_sc = 0;
+            int32_t sum_mn = 0;
+            for (int c = 0; c < 4; ++c) {
+                const __m128i q  = _mm_loadu_si128((const __m128i *)(x[ib].qs + c * 16));
+                const __m128i wv[4] = {
+                    _mm_and_si128(q, m3_128),
+                    _mm_and_si128(_mm_srli_epi16(q, 2), m3_128),
+                    _mm_and_si128(_mm_srli_epi16(q, 4), m3_128),
+                    _mm_and_si128(_mm_srli_epi16(q, 6), m3_128),
+                };
+                for (int k = 0; k < 4; ++k) {
+                    const int sb = c * 4 + k;
+                    const __m128i yv = _mm_loadu_si128((const __m128i *)(y[ib].qs + sb * 16));
+                    __m128i p = _mm_madd_epi16(_mm_maddubs_epi16(wv[k], yv), ones16);
+                    p = _mm_add_epi32(p, _mm_srli_si128(p, 8));
+                    p = _mm_add_epi32(p, _mm_srli_si128(p, 4));
+                    const uint8_t sb_byte = x[ib].scales[sb];
+                    sum_sc += (int32_t)(sb_byte & 0x0Fu) * _mm_cvtsi128_si32(p);
+                    sum_mn += (int32_t)(sb_byte >> 4)    * (int32_t)y[ib].bsums[sb];
+                }
             }
-            sumf += ((x[ib].d * (1.0f / 255.0f)) * y[ib].d) * (float)blk_sum;
+            sumf += y[ib].d * (d * (float)sum_sc - dmin * (float)sum_mn);
         }
 #else
         for (int ib = 0; ib < nb; ++ib) {
-            int32_t blk_sum = 0;
-            for (int sb = 0; sb < 8; ++sb) {
-                const uint8_t * qptr = x[ib].qs + (sb >> 1) * 16;
-                const int sh0 = (sb & 1) * 4 + 0;
-                const int sh1 = (sb & 1) * 4 + 2;
+            const float d    = GGML_FP16_TO_FP32(x[ib].d);
+            const float dmin = GGML_FP16_TO_FP32(x[ib].dmin);
+            int32_t sum_sc = 0;
+            int32_t sum_mn = 0;
+            for (int sb = 0; sb < 16; ++sb) {
+                const uint8_t * qptr = x[ib].qs + (sb >> 2) * 16;
+                const int sh = (sb & 3) * 2;
                 int32_t acc = 0;
                 for (int lane = 0; lane < 16; ++lane) {
-                    const int c0 = (int)((qptr[lane] >> sh0) & 3u);
-                    const int c1 = (int)((qptr[lane] >> sh1) & 3u);
-                    acc += (2 * c0 - 3) * (int32_t)y[ib].qs[sb * 32 +      lane]
-                         + (2 * c1 - 3) * (int32_t)y[ib].qs[sb * 32 + 16 + lane];
+                    const int q = (int)((qptr[lane] >> sh) & 3u);
+                    acc += q * (int32_t)y[ib].qs[sb * 16 + lane];
                 }
-                blk_sum += (int32_t)x[ib].scales[sb] * acc;
+                const uint8_t sb_byte = x[ib].scales[sb];
+                sum_sc += (int32_t)(sb_byte & 0x0Fu) * acc;
+                sum_mn += (int32_t)(sb_byte >> 4)    * (int32_t)y[ib].bsums[sb];
             }
-            sumf += ((x[ib].d * (1.0f / 255.0f)) * y[ib].d) * (float)blk_sum;
+            sumf += y[ib].d * (d * (float)sum_sc - dmin * (float)sum_mn);
         }
 #endif
         *(float *)((char *)s + (size_t)r * bs) = sumf;
@@ -370,8 +375,7 @@ void ggml_vec_dot_vq3_h_vedic_lut(
 #if defined(__ARM_NEON) && defined(__aarch64__) && defined(__ARM_FEATURE_DOTPROD)
     const uint8x16_t m3  = vdupq_n_u8(0x03);
     const uint8x16_t m4  = vdupq_n_u8(0x04);
-    const int32x4_t  vp2 = vdupq_n_s32( 2);
-    const int32x4_t  vm7 = vdupq_n_s32(-7);
+    const uint8x16_t m0f = vdupq_n_u8(0x0F);
 #endif
 
     for (int r = 0; r < nrc; ++r) {
@@ -380,73 +384,82 @@ void ggml_vec_dot_vq3_h_vedic_lut(
         float sumf = 0.0f;
 
 #if defined(__ARM_NEON) && defined(__aarch64__) && defined(__ARM_FEATURE_DOTPROD)
-        #define VEDIC_VQ3_CHUNK64_LO(QLO, QHI, YQS_PTR, ACC_A, ACC_B)                                               \
-            do {                                                                                                    \
-                const int8x16_t _w0 = vreinterpretq_s8_u8(vorrq_u8(vandq_u8((QLO), m3),                             \
-                                          vandq_u8(vshlq_n_u8((QHI), 2), m4)));                                     \
-                const int8x16_t _w1 = vreinterpretq_s8_u8(vorrq_u8(vandq_u8(vshrq_n_u8((QLO), 2), m3),              \
-                                          vandq_u8(vshlq_n_u8((QHI), 1), m4)));                                     \
-                const int8x16_t _w2 = vreinterpretq_s8_u8(vorrq_u8(vandq_u8(vshrq_n_u8((QLO), 4), m3),              \
-                                          vandq_u8((QHI), m4)));                                                    \
-                const int8x16_t _w3 = vreinterpretq_s8_u8(vorrq_u8(vshrq_n_u8((QLO), 6),                            \
-                                          vandq_u8(vshrq_n_u8((QHI), 1), m4)));                                     \
-                (ACC_A) = vdotq_s32(vdotq_s32(vdupq_n_s32(0), _w0, vld1q_s8((YQS_PTR) +  0)),                       \
-                                                              _w1, vld1q_s8((YQS_PTR) + 16));                       \
-                (ACC_B) = vdotq_s32(vdotq_s32(vdupq_n_s32(0), _w2, vld1q_s8((YQS_PTR) + 32)),                       \
-                                                              _w3, vld1q_s8((YQS_PTR) + 48));                       \
+        for (int ib = 0; ib < nb; ++ib) {
+            const float d    = GGML_FP16_TO_FP32(x[ib].d);
+            const float dmin = GGML_FP16_TO_FP32(x[ib].dmin);
+
+            const uint8x16_t sc_raw = vld1q_u8(x[ib].scales);
+            const uint8x16_t sc8    = vandq_u8(sc_raw, m0f);
+            const uint8x16_t mn8    = vshrq_n_u8(sc_raw, 4);
+
+            const int16x8_t mn_lo = vreinterpretq_s16_u16(vmovl_u8(vget_low_u8(mn8)));
+            const int16x8_t mn_hi = vreinterpretq_s16_u16(vmovl_high_u8(mn8));
+            const int16x8_t bs_lo = vld1q_s16(y[ib].bsums + 0);
+            const int16x8_t bs_hi = vld1q_s16(y[ib].bsums + 8);
+            int32x4_t min_v = vmlal_s16(vmull_s16(vget_low_s16(mn_lo),  vget_low_s16(bs_lo)),
+                                                  vget_high_s16(mn_lo), vget_high_s16(bs_lo));
+            min_v = vmlal_s16(min_v, vget_low_s16(mn_hi),  vget_low_s16(bs_hi));
+            min_v = vmlal_s16(min_v, vget_high_s16(mn_hi), vget_high_s16(bs_hi));
+
+            const uint16x8_t sc_lo16 = vmovl_u8(vget_low_u8(sc8));
+            const uint16x8_t sc_hi16 = vmovl_high_u8(sc8);
+            const int32x4_t sc0 = vreinterpretq_s32_u32(vmovl_u16(vget_low_u16(sc_lo16)));
+            const int32x4_t sc1 = vreinterpretq_s32_u32(vmovl_high_u16(sc_lo16));
+            const int32x4_t sc2 = vreinterpretq_s32_u32(vmovl_u16(vget_low_u16(sc_hi16)));
+            const int32x4_t sc3 = vreinterpretq_s32_u32(vmovl_high_u16(sc_hi16));
+
+            const uint8x16_t qhi0 = vld1q_u8(x[ib].qs_hi +  0);
+            const uint8x16_t qhi1 = vshrq_n_u8(qhi0, 4);
+            const uint8x16_t qhi2 = vld1q_u8(x[ib].qs_hi + 16);
+            const uint8x16_t qhi3 = vshrq_n_u8(qhi2, 4);
+
+            const int8_t * yqs = y[ib].qs;
+            int32x4_t sum_sc_v = vdupq_n_s32(0);
+
+#define VEDIC_VQ3_CHUNK(C, QHI, SCV)                                                                                    \
+            do {                                                                                                        \
+                const uint8x16_t qlo = vld1q_u8(x[ib].qs_lo + (C) * 16);                                                \
+                const int8x16_t  w0  = vreinterpretq_s8_u8(vorrq_u8(vandq_u8(qlo, m3),                vandq_u8(vshlq_n_u8((QHI), 2), m4))); \
+                const int8x16_t  w1  = vreinterpretq_s8_u8(vorrq_u8(vandq_u8(vshrq_n_u8(qlo, 2), m3), vandq_u8(vshlq_n_u8((QHI), 1), m4))); \
+                const int8x16_t  w2  = vreinterpretq_s8_u8(vorrq_u8(vandq_u8(vshrq_n_u8(qlo, 4), m3), vandq_u8((QHI), m4)));                \
+                const int8x16_t  w3  = vreinterpretq_s8_u8(vorrq_u8(vshrq_n_u8(qlo, 6),               vandq_u8(vshrq_n_u8((QHI), 1), m4))); \
+                const int32x4_t  a0  = vdotq_s32(vdupq_n_s32(0), w0, vld1q_s8(yqs + (C) * 64 +  0));                    \
+                const int32x4_t  a1  = vdotq_s32(vdupq_n_s32(0), w1, vld1q_s8(yqs + (C) * 64 + 16));                    \
+                const int32x4_t  a2  = vdotq_s32(vdupq_n_s32(0), w2, vld1q_s8(yqs + (C) * 64 + 32));                    \
+                const int32x4_t  a3  = vdotq_s32(vdupq_n_s32(0), w3, vld1q_s8(yqs + (C) * 64 + 48));                    \
+                const int32x4_t  dots4 = vpaddq_s32(vpaddq_s32(a0, a1), vpaddq_s32(a2, a3));                            \
+                sum_sc_v = vmlaq_s32(sum_sc_v, dots4, (SCV));                                                           \
             } while (0)
 
-        for (int ib = 0; ib < nb; ++ib) {
-            const uint8x16_t qlo0 = vld1q_u8(x[ib].qs_lo +  0);
-            const uint8x16_t qlo1 = vld1q_u8(x[ib].qs_lo + 16);
-            const uint8x16_t qlo2 = vld1q_u8(x[ib].qs_lo + 32);
-            const uint8x16_t qlo3 = vld1q_u8(x[ib].qs_lo + 48);
-            const uint8x16_t qhi0 = vld1q_u8(x[ib].qs_hi +  0);
-            const uint8x16_t qhi1 = vld1q_u8(x[ib].qs_hi + 16);
-            const int8_t * yqs    = y[ib].qs;
+            VEDIC_VQ3_CHUNK(0, qhi0, sc0);
+            VEDIC_VQ3_CHUNK(1, qhi1, sc1);
+            VEDIC_VQ3_CHUNK(2, qhi2, sc2);
+            VEDIC_VQ3_CHUNK(3, qhi3, sc3);
+#undef VEDIC_VQ3_CHUNK
 
-            int32x4_t a0, a1, a2, a3, a4, a5, a6, a7;
-            VEDIC_VQ3_CHUNK64_LO(qlo0, qhi0,                   yqs +   0, a0, a1);
-            VEDIC_VQ3_CHUNK64_LO(qlo1, vshrq_n_u8(qhi0, 4),    yqs +  64, a2, a3);
-            VEDIC_VQ3_CHUNK64_LO(qlo2, qhi1,                   yqs + 128, a4, a5);
-            VEDIC_VQ3_CHUNK64_LO(qlo3, vshrq_n_u8(qhi1, 4),    yqs + 192, a6, a7);
-
-            const int32x4_t s03  = vpaddq_s32(vpaddq_s32(a0, a1), vpaddq_s32(a2, a3));
-            const int32x4_t s47  = vpaddq_s32(vpaddq_s32(a4, a5), vpaddq_s32(a6, a7));
-            const int32x4_t bs03 = vpaddlq_s16(vld1q_s16(y[ib].bsums + 0));
-            const int32x4_t bs47 = vpaddlq_s16(vld1q_s16(y[ib].bsums + 8));
-
-            const int32x4_t dot03 = vmlaq_s32(vmulq_s32(s03, vp2), bs03, vm7);
-            const int32x4_t dot47 = vmlaq_s32(vmulq_s32(s47, vp2), bs47, vm7);
-
-            const uint16x8_t sc16 = vmovl_u8(vld1_u8(x[ib].scales));
-            const int32x4_t  sc03 = vreinterpretq_s32_u32(vmovl_u16(vget_low_u16(sc16)));
-            const int32x4_t  sc47 = vreinterpretq_s32_u32(vmovl_high_u16(sc16));
-
-            const int32x4_t blk_v = vmlaq_s32(vmulq_s32(dot03, sc03), dot47, sc47);
-            sumf += ((x[ib].d * (1.0f / 255.0f)) * y[ib].d) * (float)vaddvq_s32(blk_v);
+            sumf += y[ib].d * (d * (float)vaddvq_s32(sum_sc_v) - dmin * (float)vaddvq_s32(min_v));
         }
-        #undef VEDIC_VQ3_CHUNK64_LO
 #else
         for (int ib = 0; ib < nb; ++ib) {
-            int32_t blk_sum = 0;
-            for (int sb = 0; sb < 8; ++sb) {
-                const uint8_t * qlo = x[ib].qs_lo + (sb >> 1) * 16;
-                const int sh0 = (sb & 1) * 4 + 0;
-                const int sh1 = (sb & 1) * 4 + 2;
-                const uint8_t * qhi = x[ib].qs_hi + (sb >> 2) * 16;
-                const int grp0 = (sb & 3) * 2 + 0;
-                const int grp1 = (sb & 3) * 2 + 1;
+            const float d    = GGML_FP16_TO_FP32(x[ib].d);
+            const float dmin = GGML_FP16_TO_FP32(x[ib].dmin);
+            int32_t sum_sc = 0;
+            int32_t sum_mn = 0;
+            for (int sb = 0; sb < 16; ++sb) {
+                const uint8_t * qlo = x[ib].qs_lo + (sb >> 2) * 16;
+                const int sh  = (sb & 3) * 2;
+                const uint8_t * qhi = x[ib].qs_hi + (sb >> 3) * 16;
+                const int bit = sb & 7;
                 int32_t acc = 0;
                 for (int lane = 0; lane < 16; ++lane) {
-                    const int c0 = (int)((qlo[lane] >> sh0) & 3u) | ((int)((qhi[lane] >> grp0) & 1u) << 2);
-                    const int c1 = (int)((qlo[lane] >> sh1) & 3u) | ((int)((qhi[lane] >> grp1) & 1u) << 2);
-                    acc += (2 * c0 - 7) * (int32_t)y[ib].qs[sb * 32 +      lane]
-                         + (2 * c1 - 7) * (int32_t)y[ib].qs[sb * 32 + 16 + lane];
+                    const int q = (int)((qlo[lane] >> sh) & 3u) | ((int)((qhi[lane] >> bit) & 1u) << 2);
+                    acc += q * (int32_t)y[ib].qs[sb * 16 + lane];
                 }
-                blk_sum += (int32_t)x[ib].scales[sb] * acc;
+                const uint8_t sb_byte = x[ib].scales[sb];
+                sum_sc += (int32_t)(sb_byte & 0x0Fu) * acc;
+                sum_mn += (int32_t)(sb_byte >> 4)    * (int32_t)y[ib].bsums[sb];
             }
-            sumf += ((x[ib].d * (1.0f / 255.0f)) * y[ib].d) * (float)blk_sum;
+            sumf += y[ib].d * (d * (float)sum_sc - dmin * (float)sum_mn);
         }
 #endif
         *(float *)((char *)s + (size_t)r * bs) = sumf;
@@ -558,37 +571,36 @@ void vedic_gemv_vq2_h_lut(
         const block_vq2_h * xr = W + row * nb;
         float sumf = 0.0f;
         for (int64_t ib = 0; ib < nb; ++ib) {
+            const float d    = GGML_FP16_TO_FP32(xr[ib].d);
+            const float dmin = GGML_FP16_TO_FP32(xr[ib].dmin);
             const block_vedic_lut * yb = x_lut + ib * 8;
             float bsum = 0.0f;
-            for (int sb = 0; sb < 8; ++sb) {
-                const uint8_t * qptr = xr[ib].qs + (sb >> 1) * 16;
-                const int sh0 = (sb & 1) * 4 + 0;
-                const int sh1 = (sb & 1) * 4 + 2;
-                int acc_hi = 0, acc_lo = 0;
-                // Extract 4-bit sign-plane nibbles for groups 0..3 (lanes 0..15) and 4..7 (lanes 16..31)
+            for (int sb = 0; sb < 16; ++sb) {
+                const block_vedic_lut * yl = &yb[sb >> 1];
+                const int g_base = (sb & 1) * 4;
+                const uint8_t * qptr = xr[ib].qs + (sb >> 2) * 16;
+                const int sh = (sb & 3) * 2;
+                int acc_hi = 0, acc_lo = 0, sum_a = 0;
                 for (int g = 0; g < 4; ++g) {
                     const int l = g * 4;
-                    const uint32_t c0 = (qptr[l + 0] >> sh0) & 3u;
-                    const uint32_t c1 = (qptr[l + 1] >> sh0) & 3u;
-                    const uint32_t c2 = (qptr[l + 2] >> sh0) & 3u;
-                    const uint32_t c3 = (qptr[l + 3] >> sh0) & 3u;
-                    const uint32_t nhi0 = ((c0 >> 1) & 1u) | (((c1 >> 1) & 1u) << 1) | (((c2 >> 1) & 1u) << 2) | (((c3 >> 1) & 1u) << 3);
-                    const uint32_t nlo0 = ( c0       & 1u) | (( c1       & 1u) << 1) | (( c2       & 1u) << 2) | (( c3       & 1u) << 3);
-                    acc_hi += (int)yb[sb].lut[g][nhi0];
-                    acc_lo += (int)yb[sb].lut[g][nlo0];
-
-                    const uint32_t d0 = (qptr[l + 0] >> sh1) & 3u;
-                    const uint32_t d1 = (qptr[l + 1] >> sh1) & 3u;
-                    const uint32_t d2 = (qptr[l + 2] >> sh1) & 3u;
-                    const uint32_t d3 = (qptr[l + 3] >> sh1) & 3u;
-                    const uint32_t nhi1 = ((d0 >> 1) & 1u) | (((d1 >> 1) & 1u) << 1) | (((d2 >> 1) & 1u) << 2) | (((d3 >> 1) & 1u) << 3);
-                    const uint32_t nlo1 = ( d0       & 1u) | (( d1       & 1u) << 1) | (( d2       & 1u) << 2) | (( d3       & 1u) << 3);
-                    acc_hi += (int)yb[sb].lut[4 + g][nhi1];
-                    acc_lo += (int)yb[sb].lut[4 + g][nlo1];
+                    const uint32_t c0 = (qptr[l + 0] >> sh) & 3u;
+                    const uint32_t c1 = (qptr[l + 1] >> sh) & 3u;
+                    const uint32_t c2 = (qptr[l + 2] >> sh) & 3u;
+                    const uint32_t c3 = (qptr[l + 3] >> sh) & 3u;
+                    const uint32_t nhi = ((c0 >> 1) & 1u) | (((c1 >> 1) & 1u) << 1) | (((c2 >> 1) & 1u) << 2) | (((c3 >> 1) & 1u) << 3);
+                    const uint32_t nlo = ( c0       & 1u) | (( c1       & 1u) << 1) | (( c2       & 1u) << 2) | (( c3       & 1u) << 3);
+                    acc_hi += (int)yl->lut[g_base + g][nhi];
+                    acc_lo += (int)yl->lut[g_base + g][nlo];
+                    sum_a  += (int)yl->lut[g_base + g][15];
                 }
-                bsum += ((float)xr[ib].scales[sb] * yb[sb].s_x) * (float)((acc_hi << 1) + acc_lo);
+                // dot_odd = sum((2*q - 3) * a) => dot(q, a) = 0.5 * (dot_odd + 3 * sum_a)
+                const float dot_q = 0.5f * (float)((acc_hi << 1) + acc_lo + 3 * sum_a);
+                const uint8_t sb_byte = xr[ib].scales[sb];
+                const float dl = d    * (float)(sb_byte & 0x0Fu);
+                const float ml = dmin * (float)(sb_byte >> 4);
+                bsum += yl->s_x * (dl * dot_q - ml * (float)sum_a);
             }
-            sumf += (xr[ib].d * (1.0f / 255.0f)) * bsum;
+            sumf += bsum;
         }
         y[row] = sumf;
     }
@@ -607,33 +619,39 @@ void vedic_gemv_vq3_h_lut(
         const block_vq3_h * xr = W + row * nb;
         float sumf = 0.0f;
         for (int64_t ib = 0; ib < nb; ++ib) {
+            const float d    = GGML_FP16_TO_FP32(xr[ib].d);
+            const float dmin = GGML_FP16_TO_FP32(xr[ib].dmin);
             const block_vedic_lut * yb = x_lut + ib * 8;
             float bsum = 0.0f;
-            for (int sb = 0; sb < 8; ++sb) {
-                const uint8_t * qlo = xr[ib].qs_lo + (sb >> 1) * 16;
-                const int sh0 = (sb & 1) * 4 + 0;
-                const int sh1 = (sb & 1) * 4 + 2;
-                const uint8_t * qhi = xr[ib].qs_hi + (sb >> 2) * 16;
-                const int grp0 = (sb & 3) * 2 + 0;
-                const int grp1 = (sb & 3) * 2 + 1;
-                int ap2 = 0, ap1 = 0, ap0 = 0;
+            for (int sb = 0; sb < 16; ++sb) {
+                const block_vedic_lut * yl = &yb[sb >> 1];
+                const int g_base = (sb & 1) * 4;
+                const uint8_t * qlo = xr[ib].qs_lo + (sb >> 2) * 16;
+                const int sh  = (sb & 3) * 2;
+                const uint8_t * qhi = xr[ib].qs_hi + (sb >> 3) * 16;
+                const int bit = sb & 7;
+                int ap2 = 0, ap1 = 0, ap0 = 0, sum_a = 0;
                 for (int g = 0; g < 4; ++g) {
                     const int l = g * 4;
                     uint32_t np2 = 0, np1 = 0, np0 = 0;
-                    uint32_t mp2 = 0, mp1 = 0, mp0 = 0;
                     for (int k = 0; k < 4; ++k) {
-                        const uint32_t c0 = ((qlo[l + k] >> sh0) & 3u) | (((qhi[l + k] >> grp0) & 1u) << 2);
-                        const uint32_t c1 = ((qlo[l + k] >> sh1) & 3u) | (((qhi[l + k] >> grp1) & 1u) << 2);
-                        np2 |= ((c0 >> 2) & 1u) << k; np1 |= ((c0 >> 1) & 1u) << k; np0 |= (c0 & 1u) << k;
-                        mp2 |= ((c1 >> 2) & 1u) << k; mp1 |= ((c1 >> 1) & 1u) << k; mp0 |= (c1 & 1u) << k;
+                        const uint32_t c0 = ((qlo[l + k] >> sh) & 3u) | (((qhi[l + k] >> bit) & 1u) << 2);
+                        np2 |= ((c0 >> 2) & 1u) << k;
+                        np1 |= ((c0 >> 1) & 1u) << k;
+                        np0 |= ( c0       & 1u) << k;
                     }
-                    ap2 += (int)yb[sb].lut[g][np2] + (int)yb[sb].lut[4 + g][mp2];
-                    ap1 += (int)yb[sb].lut[g][np1] + (int)yb[sb].lut[4 + g][mp1];
-                    ap0 += (int)yb[sb].lut[g][np0] + (int)yb[sb].lut[4 + g][mp0];
+                    ap2   += (int)yl->lut[g_base + g][np2];
+                    ap1   += (int)yl->lut[g_base + g][np1];
+                    ap0   += (int)yl->lut[g_base + g][np0];
+                    sum_a += (int)yl->lut[g_base + g][15];
                 }
-                bsum += ((float)xr[ib].scales[sb] * yb[sb].s_x) * (float)((ap2 << 2) + (ap1 << 1) + ap0);
+                const float dot_q = 0.5f * (float)((ap2 << 2) + (ap1 << 1) + ap0 + 7 * sum_a);
+                const uint8_t sb_byte = xr[ib].scales[sb];
+                const float dl = d    * (float)(sb_byte & 0x0Fu);
+                const float ml = dmin * (float)(sb_byte >> 4);
+                bsum += yl->s_x * (dl * dot_q - ml * (float)sum_a);
             }
-            sumf += (xr[ib].d * (1.0f / 255.0f)) * bsum;
+            sumf += bsum;
         }
         y[row] = sumf;
     }

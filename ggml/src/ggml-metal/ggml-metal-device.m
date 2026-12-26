@@ -1546,7 +1546,10 @@ static bool ggml_metal_supports_mul_mat_op(
         bool src0_f16_has_mv,
         bool mm_path) {
     if (!has_simdgroup_reduction ||
-        op->src[0]->type == GGML_TYPE_PTQ1_0) {
+        op->src[0]->type == GGML_TYPE_PTQ1_0 ||
+        op->src[0]->type == GGML_TYPE_VTQ1_5_H ||
+        op->src[0]->type == GGML_TYPE_VQ2_S ||
+        op->src[0]->type == GGML_TYPE_VEDIC_LUT) {
         return false;
     }
 
@@ -1601,6 +1604,8 @@ static bool ggml_metal_supports_cpy_type(enum ggml_type tsrc, enum ggml_type tds
                 case GGML_TYPE_Q5_1:
                 case GGML_TYPE_IQ4_NL:
                 case GGML_TYPE_TQ2_0:
+                case GGML_TYPE_KV_NQ4_H:
+                case GGML_TYPE_KV_NQ2_H:
                 case GGML_TYPE_I32:
                     return true;
                 default:
@@ -1633,6 +1638,10 @@ static bool ggml_metal_supports_cpy_type(enum ggml_type tsrc, enum ggml_type tds
         case GGML_TYPE_Q8_0:
         case GGML_TYPE_TQ2_0:
         case GGML_TYPE_NVFP4:
+        case GGML_TYPE_VQ2_H:
+        case GGML_TYPE_VQ3_H:
+        case GGML_TYPE_KV_NQ4_H:
+        case GGML_TYPE_KV_NQ2_H:
             switch (tdst) {
                 case GGML_TYPE_F32:
                 case GGML_TYPE_F16:
@@ -1758,6 +1767,8 @@ bool ggml_metal_device_supports_op(ggml_metal_device_t dev, const struct ggml_te
                     case GGML_TYPE_Q5_0:
                     case GGML_TYPE_Q5_1:
                     case GGML_TYPE_Q8_0:
+                    case GGML_TYPE_KV_NQ4_H:
+                    case GGML_TYPE_KV_NQ2_H:
                         return true;
                     default:
                         return false;
@@ -1917,6 +1928,12 @@ bool ggml_metal_device_supports_op(ggml_metal_device_t dev, const struct ggml_te
                     case GGML_TYPE_Q5_1:
                     case GGML_TYPE_Q8_0:
                         break;
+                    case GGML_TYPE_KV_NQ4_H:
+                    case GGML_TYPE_KV_NQ2_H:
+                        if (op->src[1]->ne[0] % 128 != 0 || op->src[2]->ne[0] % 128 != 0) {
+                            return false;
+                        }
+                        break;
                     case GGML_TYPE_BF16:
                         if (!has_bfloat) {
                             return false;
@@ -1968,6 +1985,12 @@ bool ggml_metal_device_supports_op(ggml_metal_device_t dev, const struct ggml_te
                 case GGML_TYPE_Q4_1:
                 case GGML_TYPE_Q5_0:
                 case GGML_TYPE_Q5_1:
+                    break;
+                case GGML_TYPE_KV_NQ4_H:
+                case GGML_TYPE_KV_NQ2_H:
+                    if (op->src[1]->ne[0] % 128 != 0 || op->src[2]->ne[0] % 128 != 0) {
+                        return false;
+                    }
                     break;
                 case GGML_TYPE_F8_E4M3:
                     if (op->src[1]->ne[0] % 32 != 0 || op->src[2]->ne[0] % 32 != 0) {
@@ -2107,7 +2130,10 @@ bool ggml_metal_device_supports_op(ggml_metal_device_t dev, const struct ggml_te
                    ggml_metal_supports_cpy_type(op->src[1]->type, op->type);
         case GGML_OP_GET_ROWS:
             return op->src[0]->type != GGML_TYPE_TQ1_0 &&
-                   op->src[0]->type != GGML_TYPE_PTQ1_0;
+                   op->src[0]->type != GGML_TYPE_PTQ1_0 &&
+                   op->src[0]->type != GGML_TYPE_VTQ1_5_H &&
+                   op->src[0]->type != GGML_TYPE_VQ2_S &&
+                   op->src[0]->type != GGML_TYPE_VEDIC_LUT;
         case GGML_OP_SET_ROWS:
             {
                 if (op->src[0]->type == GGML_TYPE_F16) {
@@ -2127,6 +2153,8 @@ bool ggml_metal_device_supports_op(ggml_metal_device_t dev, const struct ggml_te
                         case GGML_TYPE_Q5_0:
                         case GGML_TYPE_Q5_1:
                         case GGML_TYPE_IQ4_NL:
+                        case GGML_TYPE_KV_NQ4_H:
+                        case GGML_TYPE_KV_NQ2_H:
                             return true;
                         default:
                             return false;
@@ -2149,6 +2177,8 @@ bool ggml_metal_device_supports_op(ggml_metal_device_t dev, const struct ggml_te
                     case GGML_TYPE_Q5_1:
                     case GGML_TYPE_IQ4_NL:
                     case GGML_TYPE_TQ2_0:
+                    case GGML_TYPE_KV_NQ4_H:
+                    case GGML_TYPE_KV_NQ2_H:
                         return true;
                     default:
                         return false;

@@ -171,7 +171,9 @@ bool llama_vedic_rotator::init(
 #ifdef GGML_USE_VEDIC
     const bool want_sparse = params && (params->vedic_sparse_target > 0.0f || (params->vedic_sparse_thresholds && params->vedic_sparse_n_layers > 0));
     const bool want_preset = params && (params->vedic_preset != LLAMA_VEDIC_PRESET_NONE);
-    const bool want_rotate = params && (params->vedic_rotate || want_preset);
+    // Keep offline Hadamard rotation explicitly opt-in (--vedic-rotate) so presets do not absorb
+    // high-variance RMSNorm gamma into sub-3-bit weights or mismatch unrotated imatrix bases.
+    const bool want_rotate = params && params->vedic_rotate;
 
     sparse_enabled = want_sparse;
 

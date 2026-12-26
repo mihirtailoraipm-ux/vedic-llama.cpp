@@ -84,24 +84,28 @@ On a normal laptop, **memory speed is the bottleneck**. The processor waits most
 - Every multiply reads compressed weights, unpacks them, and multiplies them against input activations.
 
 ### What `vedic-llama.cpp` Does After
-1. **Balanced Signed Digits (*Vinculum*):**
-   - `VQ2_H` (2.375 bpw): stores symmetric codes `{0, 1, 2, 3}` that mean **`{-3, -1, +1, +3}`**.
-   - `VQ3_H` (3.375 bpw): stores `{0..7}` that mean **`{-7, -5, -3, -1, +1, +3, +5, +7}`**.
+1. **16-Element *Nikhilam* Base-Offset Digits (v1.1 Upgrade):**
+   - `VQ2_H` (84B / 256 = 2.625 bpw — exact same byte size as `Q2_K`): splits each 256-weight super-block into **16 tiny sub-blocks of 16 weights**, each with its own 4-bit scale `sc` and 4-bit *Nikhilam* minimum offset `mn`: `w = (d*sc)*q - (dmin*mn)` with `q in {0, 1, 2, 3}`.
+   - `VQ3_H` (116B / 256 = 3.625 bpw): same 16-element asymmetric base-offset layout with 3-bit `q in {0..7}`.
    - `VTQ1_5_H` (1.75 bpw): packs 5 ternary digits **`{-1, 0, +1}`** into a single byte (`3^5 = 243 < 256`).
-2. **Lane-Interleaved Packing (Zero Shuffles):**
+2. **Lane-Interleaved Packing (Zero Shuffles on CPU & Apple Metal GPU):**
    - Instead of packing 4 neighbor weights into 1 byte (which forces slow bit-shuffling), we pack 4 weights spaced 16 lanes apart into each byte.
-   - Four 128-bit SIMD loads unpack **all 256 weights** with simple bit-shifts.
-3. **Factored Nikhilam Dot Product (CPU Fast Path):**
-   - Because `w = 2*c - 3`, the dot product `sum(w * a)` becomes **`2 * dot(c, a) - 3 * sum(a)`**.
-   - The CPU already has `sum(a)` precomputed (`bsums`). It runs hardware 8-bit integer dot-product instructions (`SDOT` / `AVX2`) at full memory speed.
+   - Four 128-bit NEON/AVX2 loads unpack **all 256 weights** with zero shuffles; on Apple Silicon Metal GPUs (`-ngl 99`), a zero-shift `uint16_t` mask-and-FMA kernel streams all 16 sub-blocks in coalesced 64-byte bursts.
+3. **Factored Nikhilam Dot Product (CPU & Metal Fast Path):**
+   - Because `w = dl*q - ml`, the dot product `sum(w * a)` splits cleanly into **`dl * dot(q, a) - ml * sum(a)`**.
+   - On CPU, `y.bsums[0..15]` already holds all 16 sub-block sums, so all 16 offset terms finish in just 3 SIMD instructions alongside hardware `SDOT`.
 4. **Pure Zero-Multiply Lookup Table (`VEDIC_LUT`):**
    - For every 4 input activations `(a0, a1, a2, a3)`, we pre-build a 16-entry signed `int8` table of all `±a0 ± a1 ± a2 ± a3` sums using **only 8 add/subtracts** (and scaled to `|a| <= 31` so `|sum| <= 124 < 127` — guaranteed never to overflow!).
    - Multiplying weights becomes pure table lookups (`vqtbl1q_s8` / `VPSHUFB`) with **zero hardware multipliers**.
 
-### Real Measured Result (`Llama-3.2-3B-Instruct`, CPU `-ngl 0 -t 8`)
-- Single-core micro-benchmark (`2048×4096`): `VQ2_H` (`0.123 ms`) beat stock `Q4_K` (`0.125 ms`) while using **1.89× less memory**.
-- Full 3B CPU decode speed: `laptop-8gb` hit **`78.7 tokens/sec`** (**+15% faster than `Q2_K`** at `68.4 t/s`) and `laptop-16gb` hit **`75.9 tokens/sec`** (**+11% faster**).
-- **Honest Limit (v1.0 → v1.1 Target):** Because v1.0 `VQ2_H` uses symmetric 32-weight sub-blocks without a `min` offset, its real 3B text error (`39.9` for `laptop-16gb`) still trails stock `Q2_K` (`16.35`, which uses 16-weight asymmetric `(scale, min)` blocks at `3.39 bpw`). Adding a 1-byte Nikhilam `min` offset per sub-block is our #1 v1.1 quality upgrade.
+### Real Measured Result (`Llama-3.2-3B-Instruct`, v1.1 on Apple M4 Pro CPU & Metal GPU `-ngl 99`)
+- **Perplexity (Official WikiText-2):**
+  - Stock `Q2_K` (`1.26 GiB`): `16.35` (no `imatrix`) / `14.45` (with `imatrix`).
+  - **Vedic v1.1 `laptop-8gb` (`1.12 GiB`, 11.1% smaller):** **`16.28`** / **`14.06`** (**beats stock `Q2_K` on both!**).
+  - **Vedic v1.1 `laptop-16gb` (`1.23 GiB`, 2.4% smaller):** **`14.50`** / **`12.85`** (**-1.60 to -1.85 PPL better than stock `Q2_K`!**).
+- **Speed (`llama-bench` on Apple M4 Pro):**
+  - **Apple Metal GPU (`-ngl 99`, `tg128`):** `laptop-8gb` hits **`104.13 tokens/sec`** and `laptop-16gb` hits **`101.59 tokens/sec`** — **+24% to +27.5% faster than stock `Q2_K` (`81.66 t/s`)** and **+6% to +8.8% faster than stock `Q4_K_M` (`95.75 t/s`)**!
+  - **CPU-only (`-ngl 0 -t 8`, `tg64`):** `laptop-8gb` (`70.49 t/s`) and `laptop-16gb` (`70.66 t/s`) are **+7.1% to +7.3% faster than stock `Q2_K` (`65.83 t/s`)**.
 
 ---
 
@@ -117,10 +121,10 @@ On a normal laptop, **memory speed is the bottleneck**. The processor waits most
   - **Fragile parts (tiny fraction of RAM):** Protect early super-weight layers (`blk.0..2.ffn_down` in `Q4_K`), first/last 2 layers, `attn_v`, `attn_output`, and embeddings (`VQ3_H` / `Q4_K`).
   - **Robust bulk (most of the RAM):** Pack `attn_q`, `attn_k`, `ffn_gate`, and `ffn_up` into ultra-compact 2-bit `VQ2_H`.
 
-### Real Measured Result (`Llama-3.2-3B-Instruct`)
-- `laptop-8gb`: **`6.00 GiB → 1.04 GiB`** (**5.78× smaller** than FP16, **18% smaller** than `Q2_K`).
-- `laptop-16gb`: **`6.00 GiB → 1.16 GiB`** (**5.18× smaller** than FP16, **9% smaller** than `Q2_K`).
-- Adding super-weight protection on `blk.0..2.ffn_down` cut `laptop-16gb` error by **64%** (`111.5 → 39.9`) while adding less than `2%` disk size.
+### Real Measured Result (`Llama-3.2-3B-Instruct`, v1.1)
+- `laptop-8gb`: **`5.99 GiB → 1.12 GiB`** (**5.35× smaller** than FP16, **11.1% smaller** than `Q2_K`, **lower PPL**, **+27.5% faster on Metal GPU**).
+- `laptop-16gb`: **`5.99 GiB → 1.23 GiB`** (**4.87× smaller** than FP16, **2.4% smaller** than `Q2_K`, **-1.60 to -1.85 better PPL**, **+24.4% faster on Metal GPU**).
+- Protecting `blk.0..2.ffn_down` super-weights plus 16-element *Nikhilam* base offsets drops `laptop-16gb` WikiText-2 PPL all the way from `111.5 → 39.9 → 14.50` (`12.85` with `imatrix`)!
 
 ---
 
@@ -235,7 +239,7 @@ On a normal laptop, **memory speed is the bottleneck**. The processor waits most
 |---|---|---|---|
 | **Spikes / Outliers** | Giant spikes ruin compression | Zero-multiply FWHT smooths spikes | `4.52×` lower peak/RMS; `0.006%` FP16 PPL diff |
 | **16k KV Memory** | `1,792 MiB` (`f16`) | Base + offset (`kv_nq4_h` / `kv_nq2_h`) | **`476 MiB` (3.76×)** @ `8.51` PPL; **`252 MiB` (7.11×)** |
-| **Model Size & Speed** | `6.00 GiB` FP16 / `1.27 GiB` `Q2_K` (`68.4 t/s`) | Lane-packed Vinculum presets (`laptop-8gb/16gb`) | **`1.04–1.16 GiB` (5.2–5.8×)** @ **`75.9–78.7 t/s`** (+11–15% faster; v1.1 adds `min` offset for PPL) |
+| **Model Size & Speed** | `5.99 GiB` FP16 / `1.26 GiB` `Q2_K` (`81.7 t/s` GPU) | 16-elem *Nikhilam* `VQ2_H`/`VQ3_H` presets + native Metal GPU | **`1.12–1.23 GiB`** @ **`101.6–104.1 t/s` GPU** (+24–28% faster & lower PPL than `Q2_K`!) |
 | **Zero-ish FFN Work** | Reads 100% of `ffn_down` from RAM | Column strips (`VQ2_S`), skips 40% below `tau_l` | **1.76×** isolated kernel speedup, **40% DRAM skipped** |
 | **Token Drafting** | 1 token/pass or second draft model in RAM | Skip middle FFNs inside same model + batch check | **100% identical** greedy output, **0 extra RAM** |
 | **Silent Bit-Flips** | Unnoticed corruption | Higham-bounded row/col checksums + live fix | **100% healed**, **`0.0000` PPL drift** under 25% attack |
