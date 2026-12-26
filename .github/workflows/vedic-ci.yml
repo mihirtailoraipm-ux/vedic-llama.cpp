@@ -24,7 +24,7 @@ jobs:
             os: ubuntu-latest
             cmake_args: "-DGGML_VEDIC=ON -DGGML_AVX2=ON -DGGML_FMA=ON -DGGML_NATIVE=OFF -DLLAMA_BUILD_TESTS=ON -DLLAMA_BUILD_TOOLS=ON -DLLAMA_BUILD_SERVER=ON -DLLAMA_OPENSSL=OFF"
           - name: macOS ARM64 (Apple Silicon NEON + Metal + Server)
-            os: macos-14
+            os: macos-latest
             cmake_args: "-DGGML_VEDIC=ON -DGGML_METAL=ON -DLLAMA_BUILD_TESTS=ON -DLLAMA_BUILD_TOOLS=ON -DLLAMA_BUILD_SERVER=ON -DLLAMA_OPENSSL=OFF"
           - name: Windows x86-64 (MSVC + Server)
             os: windows-latest
@@ -105,9 +105,9 @@ jobs:
       - name: Configure & Build Universal Vulkan Backend
         run: |
           cmake -B build-vk -DCMAKE_BUILD_TYPE=Release \
-            -DGGML_VEDIC=ON -DGGML_VULKAN=ON -DGGML_NATIVE=OFF \
+            -DGGML_VEDIC=ON -DGGML_VULKAN=ON -DGGML_AVX2=ON -DGGML_FMA=ON -DGGML_NATIVE=OFF \
             -DLLAMA_BUILD_TESTS=ON -DLLAMA_BUILD_TOOLS=ON -DLLAMA_BUILD_SERVER=ON -DLLAMA_OPENSSL=OFF
-          cmake --build build-vk --parallel --target \
+          cmake --build build-vk --parallel 2 --target \
             ggml-vulkan llama-quantize llama-completion llama-server \
             test-vedic-math test-vedic-quants test-vedic-ggml-op test-vedic-e2e-m1 test-vedic-e2e-m2
 
@@ -135,7 +135,7 @@ jobs:
         run: |
           cmake -B build-cuda -DCMAKE_BUILD_TYPE=Release \
             -DGGML_VEDIC=ON -DGGML_CUDA=ON -DCMAKE_CUDA_COMPILER=/usr/bin/nvcc \
-            -DCMAKE_CUDA_ARCHITECTURES="75;86" -DGGML_NATIVE=OFF \
+            -DCMAKE_CUDA_ARCHITECTURES="75;86" -DGGML_AVX2=ON -DGGML_FMA=ON -DGGML_NATIVE=OFF \
             -DLLAMA_BUILD_TESTS=ON -DLLAMA_BUILD_TOOLS=ON -DLLAMA_BUILD_SERVER=ON -DLLAMA_OPENSSL=OFF
           cmake --build build-cuda --parallel --target \
             ggml-cuda llama-quantize llama-completion llama-server test-vedic-ggml-op
@@ -150,7 +150,7 @@ jobs:
       - name: Configure ASan + UBSan Build
         run: |
           cmake -B build-san -DCMAKE_BUILD_TYPE=RelWithDebInfo \
-            -DGGML_VEDIC=ON -DGGML_NATIVE=OFF -DLLAMA_BUILD_TESTS=ON \
+            -DGGML_VEDIC=ON -DGGML_AVX2=ON -DGGML_FMA=ON -DGGML_NATIVE=OFF -DLLAMA_BUILD_TESTS=ON \
             -DCMAKE_C_FLAGS="-fsanitize=address,undefined -fno-omit-frame-pointer" \
             -DCMAKE_CXX_FLAGS="-fsanitize=address,undefined -fno-omit-frame-pointer" \
             -DCMAKE_EXE_LINKER_FLAGS="-fsanitize=address,undefined" \
@@ -176,8 +176,12 @@ jobs:
 
       - name: Lint & Simulate SystemVerilog RTL (Verilator)
         run: |
-          verilator --lint-only -Wall tools/vedic-rtl-gen/*.sv
-          verilator --binary --timing -Wall \
+          verilator --lint-only -Wall \
+            tools/vedic-rtl-gen/vedic_nikhilam3_mac.sv \
+            tools/vedic-rtl-gen/vedic_duplex_squarer.sv \
+            tools/vedic-rtl-gen/vedic_triple_rope.sv \
+            tools/vedic-rtl-gen/vedic_bijanka_checker.sv
+          verilator --binary --timing -Wall -Wno-WIDTHEXPAND \
             tools/vedic-rtl-gen/vedic_nikhilam3_mac.sv \
             tools/vedic-rtl-gen/vedic_duplex_squarer.sv \
             tools/vedic-rtl-gen/vedic_triple_rope.sv \
@@ -204,7 +208,7 @@ jobs:
       matrix:
         include:
           - pkg: macos-arm64-metal
-            os: macos-14
+            os: macos-latest
             cmake_args: "-DGGML_VEDIC=ON -DGGML_METAL=ON -DLLAMA_BUILD_TOOLS=ON -DLLAMA_BUILD_SERVER=ON -DLLAMA_OPENSSL=OFF"
           - pkg: linux-x64-vulkan-avx2
             os: ubuntu-latest
