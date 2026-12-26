@@ -1,0 +1,1067 @@
+{
+  "commit": "522f01b",
+  "hardware": "Apple M4 Pro (12 CPU cores, 24.0 GiB unified RAM, 19,069.67 MiB Metal working set, macOS arm64)",
+  "methodology": {
+    "wikitext2": "Official wikitext-2-raw-v1 (wiki.test.raw for PPL, disjoint wiki.train.raw for imatrix)",
+    "cron_guard": "benchmarks/run-safe-iteration.sh with SHA-256 crontab restoration verified after every iteration",
+    "binary_frozen": true
+  },
+  "models": {
+    "gemma-3-4b-it": {
+      "model_name": "gemma-3-4b-it",
+      "repo": "bartowski/google_gemma-3-4b-it-GGUF",
+      "arch_note": "4.3B dense, d_head=256, GQA 2:1, SWA+global attn, post-norms",
+      "q8_source": "google_gemma-3-4b-it-Q8_0.gguf",
+      "chunks_ppl": 32,
+      "chunks_imatrix": 32,
+      "ctx_kv": 2048,
+      "chunks_kv": 8,
+      "variants": {
+        "Q8_0 (source)": {
+          "size_gib": 3.847,
+          "time_s": 23.98,
+          "peak_rss_gib": 5.194,
+          "swap_delta_mib": 0.0,
+          "ppl": 15.1705,
+          "ppl_err": 0.65679
+        },
+        "Stock Q4_K_M": {
+          "size_gib": 2.319,
+          "ppl_time_s": 25.72,
+          "peak_rss_gib": 3.713,
+          "swap_delta_mib": 0.0,
+          "ppl": 15.2819,
+          "ppl_err": 0.66206,
+          "metal_pp512": 776.95,
+          "metal_tg128": 75.34,
+          "cpu_pp128": 205.23,
+          "cpu_tg64": 67.68
+        },
+        "Stock Q2_K": {
+          "size_gib": 1.61,
+          "ppl_time_s": 25.83,
+          "peak_rss_gib": 3.016,
+          "swap_delta_mib": 0.0,
+          "ppl": 15.9908,
+          "ppl_err": 0.64606,
+          "metal_pp512": 762.96,
+          "metal_tg128": 65.41,
+          "cpu_pp128": 170.96,
+          "cpu_tg64": 54.3
+        },
+        "Vedic laptop-8gb": {
+          "size_gib": 1.354,
+          "ppl_time_s": 25.07,
+          "peak_rss_gib": 2.767,
+          "swap_delta_mib": 0.0,
+          "ppl": 17.0396,
+          "ppl_err": 0.68899,
+          "metal_pp512": 787.06,
+          "metal_tg128": 82.01,
+          "cpu_pp128": 154.94,
+          "cpu_tg64": 56.79
+        },
+        "Vedic laptop-16gb": {
+          "size_gib": 1.511,
+          "ppl_time_s": 25.69,
+          "peak_rss_gib": 2.918,
+          "swap_delta_mib": 0.0,
+          "ppl": 15.9153,
+          "ppl_err": 0.65203,
+          "metal_pp512": 771.7,
+          "metal_tg128": 80.97,
+          "cpu_pp128": 156.82,
+          "cpu_tg64": 58.31
+        }
+      },
+      "kv_cache": {
+        "Q4_K_M + KV f16": {
+          "ctk": "f16",
+          "ctv": "f16",
+          "ctx": 2048,
+          "chunks": 8,
+          "time_s": 26.41,
+          "peak_rss_gib": 3.672,
+          "ppl": 12.3282,
+          "ppl_err": 0.50821
+        },
+        "Q4_K_M + KV q4_0": {
+          "ctk": "q4_0",
+          "ctv": "q4_0",
+          "ctx": 2048,
+          "chunks": 8,
+          "time_s": 26.42,
+          "peak_rss_gib": 3.557,
+          "ppl": 12.4513,
+          "ppl_err": 0.51257
+        },
+        "Q4_K_M + KV kv_nq4_h": {
+          "ctk": "kv_nq4_h",
+          "ctv": "kv_nq4_h",
+          "ctx": 2048,
+          "chunks": 8,
+          "time_s": 26.2,
+          "peak_rss_gib": 3.545,
+          "ppl": 12.6696,
+          "ppl_err": 0.51311
+        },
+        "Q4_K_M + KV kv_nq2_h": {
+          "ctk": "kv_nq2_h",
+          "ctv": "kv_nq2_h",
+          "ctx": 2048,
+          "chunks": 8,
+          "time_s": 26.2,
+          "peak_rss_gib": 3.517,
+          "ppl": 446.0636,
+          "ppl_err": 23.19177
+        },
+        "laptop-8gb + kv_nq4_h": {
+          "ctk": "kv_nq4_h",
+          "ctv": "kv_nq4_h",
+          "ctx": 2048,
+          "chunks": 8,
+          "time_s": 25.89,
+          "peak_rss_gib": 2.579,
+          "ppl": 15.242,
+          "ppl_err": 0.60221
+        }
+      },
+      "rotation_identity": {},
+      "generation_sanity": {
+        "rc": 0,
+        "sample": "707.582 I common_perf_print:    samplers time =       6.86 ms /   108 tokens\n0.01.707.582 I common_perf_print:        load time =     189.82 ms\n0.01.707.583 I common_perf_print: prompt eval time =     115.61 ms /    17 tokens (    6.80 ms per token,   147.04 tokens per second)\n0.01.707.584 I common_perf_print:        eval time =    1235.49 ms /    90 runs   (   13.73 ms per token,    72.85 tokens per second)\n0.01.707.584 I common_perf_print:       total time =    1364.22 ms /   107 tokens\n0.01.707.586 I common_perf_print: unaccounted time =       0.85 ms /   0.1 %      (total - sampling - prompt eval - eval) / (total)\n0.01.707.587 I common_perf_print:    graphs reused =         89\n0.01.707.587 I common_perf_print:   graph reallocs =          0    /     0        (same size) / (changed size)"
+      },
+      "q8_size_gib": 3.847
+    },
+    "qwen2.5-7b-instruct": {
+      "model_name": "qwen2.5-7b-instruct",
+      "repo": "bartowski/Qwen2.5-7B-Instruct-GGUF",
+      "arch_note": "7.6B dense, d_head=128, GQA 7:1 (n_kv=4), QKV biases",
+      "q8_source": "Qwen2.5-7B-Instruct-Q8_0.gguf",
+      "chunks_ppl": 32,
+      "chunks_imatrix": 32,
+      "ctx_kv": 2048,
+      "chunks_kv": 8,
+      "variants": {
+        "Q8_0 (source)": {
+          "size_gib": 7.542,
+          "time_s": 42.67,
+          "peak_rss_gib": 8.444,
+          "swap_delta_mib": 0.0,
+          "ppl": 6.1028,
+          "ppl_err": 0.17282
+        },
+        "Stock Q4_K_M": {
+          "size_gib": 4.361,
+          "ppl_time_s": 46.22,
+          "peak_rss_gib": 5.197,
+          "swap_delta_mib": 0.0,
+          "ppl": 6.2372,
+          "ppl_err": 0.1777,
+          "metal_pp512": 387.35,
+          "metal_tg128": 49.11,
+          "cpu_pp128": 107.61,
+          "cpu_tg64": 42.65
+        },
+        "Stock Q2_K": {
+          "size_gib": 2.809,
+          "ppl_time_s": 47.28,
+          "peak_rss_gib": 3.666,
+          "swap_delta_mib": 0.0,
+          "ppl": 7.4993,
+          "ppl_err": 0.217,
+          "metal_pp512": 375.28,
+          "metal_tg128": 38.11,
+          "cpu_pp128": 106.14,
+          "cpu_tg64": 30.76
+        },
+        "Vedic laptop-8gb": {
+          "size_gib": 2.639,
+          "ppl_time_s": 46.67,
+          "peak_rss_gib": 3.5,
+          "swap_delta_mib": 0.0,
+          "ppl": 8.0782,
+          "ppl_err": 0.24032,
+          "metal_pp512": 382.85,
+          "metal_tg128": 51.3,
+          "cpu_pp128": 99.57,
+          "cpu_tg64": 31.33
+        },
+        "Vedic laptop-16gb": {
+          "size_gib": 2.932,
+          "ppl_time_s": 47.2,
+          "peak_rss_gib": 3.801,
+          "swap_delta_mib": 0.0,
+          "ppl": 7.4361,
+          "ppl_err": 0.21638,
+          "metal_pp512": 374.28,
+          "metal_tg128": 48.74,
+          "cpu_pp128": 97.39,
+          "cpu_tg64": 30.34
+        }
+      },
+      "kv_cache": {
+        "Q4_K_M + KV f16": {
+          "ctk": "f16",
+          "ctv": "f16",
+          "ctx": 2048,
+          "chunks": 8,
+          "time_s": 48.69,
+          "peak_rss_gib": 5.236,
+          "ppl": 5.3738,
+          "ppl_err": 0.14032
+        },
+        "Q4_K_M + KV q4_0": {
+          "ctk": "q4_0",
+          "ctv": "q4_0",
+          "ctx": 2048,
+          "chunks": 8,
+          "time_s": 48.47,
+          "peak_rss_gib": 5.186,
+          "ppl": 2493.2056,
+          "ppl_err": 115.06141
+        },
+        "Q4_K_M + KV kv_nq4_h": {
+          "ctk": "kv_nq4_h",
+          "ctv": "kv_nq4_h",
+          "ctx": 2048,
+          "chunks": 8,
+          "time_s": 48.68,
+          "peak_rss_gib": 5.186,
+          "ppl": 3800.877,
+          "ppl_err": 168.9835
+        },
+        "Q4_K_M + KV kv_nq2_h": {
+          "ctk": "kv_nq2_h",
+          "ctv": "kv_nq2_h",
+          "ctx": 2048,
+          "chunks": 8,
+          "time_s": 48.78,
+          "peak_rss_gib": 5.173,
+          "ppl": 17167.107,
+          "ppl_err": 743.63313
+        },
+        "laptop-8gb + kv_nq4_h": {
+          "ctk": "kv_nq4_h",
+          "ctv": "kv_nq4_h",
+          "ctx": 2048,
+          "chunks": 8,
+          "time_s": 48.58,
+          "peak_rss_gib": 3.446,
+          "ppl": 5908.1958,
+          "ppl_err": 279.8425
+        }
+      },
+      "rotation_identity": {
+        "base_ppl_16": 7.4963,
+        "rot_ppl_16": 7.4931,
+        "abs_delta_ppl": 0.0032,
+        "rc_quant": 0,
+        "rc_ppl": 0
+      },
+      "generation_sanity": {
+        "rc": 0,
+        "sample": "331.467 I common_perf_print:    samplers time =       4.25 ms /   113 tokens\n0.02.331.468 I common_perf_print:        load time =     204.49 ms\n0.02.331.469 I common_perf_print: prompt eval time =     100.31 ms /    17 tokens (    5.90 ms per token,   169.48 tokens per second)\n0.02.331.470 I common_perf_print:        eval time =    1882.68 ms /    95 runs   (   19.82 ms per token,    50.46 tokens per second)\n0.02.331.470 I common_perf_print:       total time =    1992.05 ms /   112 tokens\n0.02.331.470 I common_perf_print: unaccounted time =       0.70 ms /   0.0 %      (total - sampling - prompt eval - eval) / (total)\n0.02.331.472 I common_perf_print:    graphs reused =         94\n0.02.331.473 I common_perf_print:   graph reallocs =          0    /     0        (same size) / (changed size)"
+      },
+      "q8_size_gib": 7.542
+    },
+    "llama-3.1-8b-instruct": {
+      "model_name": "llama-3.1-8b-instruct",
+      "repo": "bartowski/Meta-Llama-3.1-8B-Instruct-GGUF",
+      "arch_note": "8.0B dense, d_head=128, GQA 4:1 (n_kv=8), untied 128k vocab",
+      "q8_source": "Meta-Llama-3.1-8B-Instruct-Q8_0.gguf",
+      "chunks_ppl": 32,
+      "chunks_imatrix": 32,
+      "ctx_kv": 2048,
+      "chunks_kv": 8,
+      "variants": {
+        "Q8_0 (source)": {
+          "size_gib": 7.954,
+          "time_s": 45.42,
+          "peak_rss_gib": 8.923,
+          "swap_delta_mib": 0.0,
+          "ppl": 6.9105,
+          "ppl_err": 0.183
+        },
+        "Stock Q4_K_M": {
+          "size_gib": 4.583,
+          "ppl_time_s": 49.7,
+          "peak_rss_gib": 5.479,
+          "swap_delta_mib": 0.0,
+          "ppl": 7.0841,
+          "ppl_err": 0.18852,
+          "metal_pp512": 356.58,
+          "metal_tg128": 44.32,
+          "cpu_pp128": 96.9,
+          "cpu_tg64": 39.9
+        },
+        "Stock Q2_K": {
+          "size_gib": 2.961,
+          "ppl_time_s": 51.04,
+          "peak_rss_gib": 3.882,
+          "swap_delta_mib": 0.0,
+          "ppl": 9.4495,
+          "ppl_err": 0.25445,
+          "metal_pp512": 345.93,
+          "metal_tg128": 37.59,
+          "cpu_pp128": 85.65,
+          "cpu_tg64": 27.08
+        },
+        "Vedic laptop-8gb": {
+          "size_gib": 2.779,
+          "ppl_time_s": 50.2,
+          "peak_rss_gib": 3.704,
+          "swap_delta_mib": 0.0,
+          "ppl": 9.3264,
+          "ppl_err": 0.25132,
+          "metal_pp512": 351.71,
+          "metal_tg128": 49.72,
+          "cpu_pp128": 81.75,
+          "cpu_tg64": 28.73
+        },
+        "Vedic laptop-16gb": {
+          "size_gib": 3.071,
+          "ppl_time_s": 50.69,
+          "peak_rss_gib": 4.0,
+          "swap_delta_mib": 0.0,
+          "ppl": 8.4796,
+          "ppl_err": 0.22971,
+          "metal_pp512": 345.12,
+          "metal_tg128": 47.2,
+          "cpu_pp128": 80.94,
+          "cpu_tg64": 27.71
+        }
+      },
+      "kv_cache": {
+        "Q4_K_M + KV f16": {
+          "ctk": "f16",
+          "ctv": "f16",
+          "ctx": 2048,
+          "chunks": 8,
+          "time_s": 52.6,
+          "peak_rss_gib": 5.506,
+          "ppl": 5.875,
+          "ppl_err": 0.15162
+        },
+        "Q4_K_M + KV q4_0": {
+          "ctk": "q4_0",
+          "ctv": "q4_0",
+          "ctx": 2048,
+          "chunks": 8,
+          "time_s": 52.43,
+          "peak_rss_gib": 5.375,
+          "ppl": 5.9452,
+          "ppl_err": 0.15329
+        },
+        "Q4_K_M + KV kv_nq4_h": {
+          "ctk": "kv_nq4_h",
+          "ctv": "kv_nq4_h",
+          "ctx": 2048,
+          "chunks": 8,
+          "time_s": 52.73,
+          "peak_rss_gib": 5.37,
+          "ppl": 5.9529,
+          "ppl_err": 0.15343
+        },
+        "Q4_K_M + KV kv_nq2_h": {
+          "ctk": "kv_nq2_h",
+          "ctv": "kv_nq2_h",
+          "ctx": 2048,
+          "chunks": 8,
+          "time_s": 52.83,
+          "peak_rss_gib": 5.339,
+          "ppl": 9.3418,
+          "ppl_err": 0.23912
+        },
+        "laptop-8gb + kv_nq4_h": {
+          "ctk": "kv_nq4_h",
+          "ctv": "kv_nq4_h",
+          "ctx": 2048,
+          "chunks": 8,
+          "time_s": 51.93,
+          "peak_rss_gib": 3.565,
+          "ppl": 8.1149,
+          "ppl_err": 0.21363
+        }
+      },
+      "rotation_identity": {
+        "base_ppl_16": 8.5664,
+        "rot_ppl_16": 8.5773,
+        "abs_delta_ppl": 0.0109,
+        "rc_quant": 0,
+        "rc_ppl": 0
+      },
+      "generation_sanity": {
+        "rc": 0,
+        "sample": "643.203 I common_perf_print:    samplers time =       3.82 ms /   114 tokens\n0.02.643.204 I common_perf_print:        load time =     440.01 ms\n0.02.643.205 I common_perf_print: prompt eval time =     102.94 ms /    18 tokens (    5.72 ms per token,   174.87 tokens per second)\n0.02.643.206 I common_perf_print:        eval time =    1940.55 ms /    95 runs   (   20.43 ms per token,    48.96 tokens per second)\n0.02.643.206 I common_perf_print:       total time =    2052.12 ms /   113 tokens\n0.02.643.207 I common_perf_print: unaccounted time =       0.77 ms /   0.0 %      (total - sampling - prompt eval - eval) / (total)\n0.02.643.208 I common_perf_print:    graphs reused =         94\n0.02.643.208 I common_perf_print:   graph reallocs =          0    /     0        (same size) / (changed size)"
+      },
+      "q8_size_gib": 7.954
+    },
+    "qwen3-8b": {
+      "model_name": "qwen3-8b",
+      "repo": "bartowski/Qwen_Qwen3-8B-GGUF",
+      "arch_note": "8.2B dense, d_head=128, GQA 4:1 (n_kv=8), QK-norm",
+      "q8_source": "Qwen_Qwen3-8B-Q8_0.gguf",
+      "chunks_ppl": 32,
+      "chunks_imatrix": 32,
+      "ctx_kv": 2048,
+      "chunks_kv": 8,
+      "variants": {
+        "Q8_0 (source)": {
+          "size_gib": 8.111,
+          "time_s": 45.93,
+          "peak_rss_gib": 9.188,
+          "swap_delta_mib": 0.0,
+          "ppl": 8.7997,
+          "ppl_err": 0.2988
+        },
+        "Stock Q4_K_M": {
+          "size_gib": 4.682,
+          "ppl_time_s": 50.06,
+          "peak_rss_gib": 5.687,
+          "swap_delta_mib": 0.0,
+          "ppl": 8.8931,
+          "ppl_err": 0.30164,
+          "metal_pp512": 356.39,
+          "metal_tg128": 43.39,
+          "cpu_pp128": 95.92,
+          "cpu_tg64": 38.96
+        },
+        "Stock Q2_K": {
+          "size_gib": 3.056,
+          "ppl_time_s": 51.11,
+          "peak_rss_gib": 4.087,
+          "swap_delta_mib": 0.0,
+          "ppl": 9.7565,
+          "ppl_err": 0.32388,
+          "metal_pp512": 347.77,
+          "metal_tg128": 38.28,
+          "cpu_pp128": 82.91,
+          "cpu_tg64": 25.17
+        },
+        "Vedic laptop-8gb": {
+          "size_gib": 2.844,
+          "ppl_time_s": 50.52,
+          "peak_rss_gib": 3.875,
+          "swap_delta_mib": 0.0,
+          "ppl": 10.6028,
+          "ppl_err": 0.34838,
+          "metal_pp512": 352.69,
+          "metal_tg128": 48.39,
+          "cpu_pp128": 79.43,
+          "cpu_tg64": 28.09
+        },
+        "Vedic laptop-16gb": {
+          "size_gib": 3.152,
+          "ppl_time_s": 51.14,
+          "peak_rss_gib": 4.179,
+          "swap_delta_mib": 0.0,
+          "ppl": 9.7573,
+          "ppl_err": 0.31684,
+          "metal_pp512": 344.81,
+          "metal_tg128": 46.27,
+          "cpu_pp128": 77.74,
+          "cpu_tg64": 27.28
+        }
+      },
+      "kv_cache": {
+        "Q4_K_M + KV f16": {
+          "ctk": "f16",
+          "ctv": "f16",
+          "ctx": 2048,
+          "chunks": 8,
+          "time_s": 53.23,
+          "peak_rss_gib": 5.711,
+          "ppl": 7.4949,
+          "ppl_err": 0.23787
+        },
+        "Q4_K_M + KV q4_0": {
+          "ctk": "q4_0",
+          "ctv": "q4_0",
+          "ctx": 2048,
+          "chunks": 8,
+          "time_s": 52.86,
+          "peak_rss_gib": 5.562,
+          "ppl": 7.5581,
+          "ppl_err": 0.23927
+        },
+        "Q4_K_M + KV kv_nq4_h": {
+          "ctk": "kv_nq4_h",
+          "ctv": "kv_nq4_h",
+          "ctx": 2048,
+          "chunks": 8,
+          "time_s": 53.05,
+          "peak_rss_gib": 5.552,
+          "ppl": 7.5716,
+          "ppl_err": 0.23975
+        },
+        "Q4_K_M + KV kv_nq2_h": {
+          "ctk": "kv_nq2_h",
+          "ctv": "kv_nq2_h",
+          "ctx": 2048,
+          "chunks": 8,
+          "time_s": 53.05,
+          "peak_rss_gib": 5.522,
+          "ppl": 25.7891,
+          "ppl_err": 0.91727
+        },
+        "laptop-8gb + kv_nq4_h": {
+          "ctk": "kv_nq4_h",
+          "ctv": "kv_nq4_h",
+          "ctx": 2048,
+          "chunks": 8,
+          "time_s": 52.46,
+          "peak_rss_gib": 3.714,
+          "ppl": 9.0641,
+          "ppl_err": 0.28124
+        }
+      },
+      "rotation_identity": {
+        "base_ppl_16": 11.4444,
+        "rot_ppl_16": 11.4642,
+        "abs_delta_ppl": 0.0198,
+        "rc_quant": 0,
+        "rc_ppl": 0
+      },
+      "generation_sanity": {
+        "rc": 0,
+        "sample": "564.287 I common_perf_print:    samplers time =       4.30 ms /   113 tokens\n0.02.564.287 I common_perf_print:        load time =     294.52 ms\n0.02.564.288 I common_perf_print: prompt eval time =     104.44 ms /    17 tokens (    6.14 ms per token,   162.77 tokens per second)\n0.02.564.289 I common_perf_print:        eval time =    2023.84 ms /    95 runs   (   21.30 ms per token,    46.94 tokens per second)\n0.02.564.289 I common_perf_print:       total time =    2137.24 ms /   112 tokens\n0.02.564.290 I common_perf_print: unaccounted time =       0.68 ms /   0.0 %      (total - sampling - prompt eval - eval) / (total)\n0.02.564.290 I common_perf_print:    graphs reused =         94\n0.02.564.290 I common_perf_print:   graph reallocs =          0    /     0        (same size) / (changed size)"
+      },
+      "q8_size_gib": 8.111
+    },
+    "deepseek-r1-distill-qwen-7b": {
+      "model_name": "deepseek-r1-distill-qwen-7b",
+      "repo": "bartowski/DeepSeek-R1-Distill-Qwen-7B-GGUF",
+      "arch_note": "7.6B dense reasoning CoT, d_head=128, GQA 7:1 (n_kv=4), QKV biases",
+      "q8_source": "DeepSeek-R1-Distill-Qwen-7B-Q8_0.gguf",
+      "chunks_ppl": 32,
+      "chunks_imatrix": 32,
+      "ctx_kv": 2048,
+      "chunks_kv": 8,
+      "variants": {
+        "Q8_0 (source)": {
+          "size_gib": 7.542,
+          "time_s": 42.41,
+          "peak_rss_gib": 8.443,
+          "swap_delta_mib": 0.0,
+          "ppl": 21.2785,
+          "ppl_err": 0.85891
+        },
+        "Stock Q4_K_M": {
+          "size_gib": 4.361,
+          "ppl_time_s": 46.49,
+          "peak_rss_gib": 5.195,
+          "swap_delta_mib": 0.0,
+          "ppl": 21.3546,
+          "ppl_err": 0.86175,
+          "metal_pp512": 383.6,
+          "metal_tg128": 46.13,
+          "cpu_pp128": 105.46,
+          "cpu_tg64": 43.0
+        },
+        "Stock Q2_K": {
+          "size_gib": 2.809,
+          "ppl_time_s": 47.4,
+          "peak_rss_gib": 3.667,
+          "swap_delta_mib": 0.0,
+          "ppl": 23.8681,
+          "ppl_err": 0.96107,
+          "metal_pp512": 375.81,
+          "metal_tg128": 39.43,
+          "cpu_pp128": 104.12,
+          "cpu_tg64": 27.7
+        },
+        "Vedic laptop-8gb": {
+          "size_gib": 2.639,
+          "ppl_time_s": 46.87,
+          "peak_rss_gib": 3.499,
+          "swap_delta_mib": 0.0,
+          "ppl": 26.5568,
+          "ppl_err": 1.08945,
+          "metal_pp512": 380.18,
+          "metal_tg128": 50.91,
+          "cpu_pp128": 97.48,
+          "cpu_tg64": 30.56
+        },
+        "Vedic laptop-16gb": {
+          "size_gib": 2.932,
+          "ppl_time_s": 47.47,
+          "peak_rss_gib": 3.799,
+          "swap_delta_mib": 0.0,
+          "ppl": 24.787,
+          "ppl_err": 1.00883,
+          "metal_pp512": 372.38,
+          "metal_tg128": 48.37,
+          "cpu_pp128": 96.03,
+          "cpu_tg64": 29.99
+        }
+      },
+      "kv_cache": {
+        "Q4_K_M + KV f16": {
+          "ctk": "f16",
+          "ctv": "f16",
+          "ctx": 2048,
+          "chunks": 8,
+          "time_s": 48.97,
+          "peak_rss_gib": 5.23,
+          "ppl": 16.9976,
+          "ppl_err": 0.66605
+        },
+        "Q4_K_M + KV q4_0": {
+          "ctk": "q4_0",
+          "ctv": "q4_0",
+          "ctx": 2048,
+          "chunks": 8,
+          "time_s": 48.74,
+          "peak_rss_gib": 5.187,
+          "ppl": 756.9385,
+          "ppl_err": 33.83485
+        },
+        "Q4_K_M + KV kv_nq4_h": {
+          "ctk": "kv_nq4_h",
+          "ctv": "kv_nq4_h",
+          "ctx": 2048,
+          "chunks": 8,
+          "time_s": 48.96,
+          "peak_rss_gib": 5.183,
+          "ppl": 2548.1615,
+          "ppl_err": 116.45547
+        },
+        "Q4_K_M + KV kv_nq2_h": {
+          "ctk": "kv_nq2_h",
+          "ctv": "kv_nq2_h",
+          "ctx": 2048,
+          "chunks": 8,
+          "time_s": 49.08,
+          "peak_rss_gib": 5.172,
+          "ppl": 46172.2999,
+          "ppl_err": 2206.57503
+        },
+        "laptop-8gb + kv_nq4_h": {
+          "ctk": "kv_nq4_h",
+          "ctv": "kv_nq4_h",
+          "ctx": 2048,
+          "chunks": 8,
+          "time_s": 48.18,
+          "peak_rss_gib": 3.464,
+          "ppl": 4382.2815,
+          "ppl_err": 201.66777
+        }
+      },
+      "rotation_identity": {},
+      "generation_sanity": {
+        "rc": 0,
+        "sample": "404.643 I common_perf_print:    samplers time =       4.26 ms /   114 tokens\n0.02.404.644 I common_perf_print:        load time =     286.00 ms\n0.02.404.644 I common_perf_print: prompt eval time =     101.63 ms /    18 tokens (    5.65 ms per token,   177.11 tokens per second)\n0.02.404.645 I common_perf_print:        eval time =    1879.76 ms /    95 runs   (   19.79 ms per token,    50.54 tokens per second)\n0.02.404.645 I common_perf_print:       total time =    1990.23 ms /   113 tokens\n0.02.404.646 I common_perf_print: unaccounted time =       0.69 ms /   0.0 %      (total - sampling - prompt eval - eval) / (total)\n0.02.404.646 I common_perf_print:    graphs reused =         94\n0.02.404.646 I common_perf_print:   graph reallocs =          0    /     0        (same size) / (changed size)"
+      },
+      "q8_size_gib": 7.542
+    },
+    "mistral-7b-instruct-v0.3": {
+      "model_name": "mistral-7b-instruct-v0.3",
+      "repo": "bartowski/Mistral-7B-Instruct-v0.3-GGUF",
+      "arch_note": "7.2B dense, d_head=128, GQA 4:1 (n_kv=8), 32k SentencePiece vocab",
+      "q8_source": "Mistral-7B-Instruct-v0.3-Q8_0.gguf",
+      "chunks_ppl": 32,
+      "chunks_imatrix": 32,
+      "ctx_kv": 2048,
+      "chunks_kv": 8,
+      "variants": {
+        "Q8_0 (source)": {
+          "size_gib": 7.174,
+          "time_s": 44.23,
+          "peak_rss_gib": 7.767,
+          "swap_delta_mib": 0.0,
+          "ppl": 5.9091,
+          "ppl_err": 0.15752
+        },
+        "Stock Q4_K_M": {
+          "size_gib": 4.073,
+          "ppl_time_s": 48.01,
+          "peak_rss_gib": 4.602,
+          "swap_delta_mib": 0.0,
+          "ppl": 5.9131,
+          "ppl_err": 0.15644,
+          "metal_pp512": 357.39,
+          "metal_tg128": 46.88,
+          "cpu_pp128": 94.94,
+          "cpu_tg64": 42.78
+        },
+        "Stock Q2_K": {
+          "size_gib": 2.536,
+          "ppl_time_s": 49.44,
+          "peak_rss_gib": 3.09,
+          "swap_delta_mib": 0.0,
+          "ppl": 6.4362,
+          "ppl_err": 0.17358,
+          "metal_pp512": 346.41,
+          "metal_tg128": 39.43,
+          "cpu_pp128": 85.98,
+          "cpu_tg64": 29.32
+        },
+        "Vedic laptop-8gb": {
+          "size_gib": 2.442,
+          "ppl_time_s": 48.35,
+          "peak_rss_gib": 3.017,
+          "swap_delta_mib": 0.0,
+          "ppl": 6.6326,
+          "ppl_err": 0.17325,
+          "metal_pp512": 351.55,
+          "metal_tg128": 52.76,
+          "cpu_pp128": 81.23,
+          "cpu_tg64": 31.63
+        },
+        "Vedic laptop-16gb": {
+          "size_gib": 2.654,
+          "ppl_time_s": 48.97,
+          "peak_rss_gib": 3.239,
+          "swap_delta_mib": 0.0,
+          "ppl": 6.355,
+          "ppl_err": 0.16572,
+          "metal_pp512": 347.48,
+          "metal_tg128": 49.41,
+          "cpu_pp128": 80.94,
+          "cpu_tg64": 28.87
+        }
+      },
+      "kv_cache": {
+        "Q4_K_M + KV f16": {
+          "ctk": "f16",
+          "ctv": "f16",
+          "ctx": 2048,
+          "chunks": 8,
+          "time_s": 50.44,
+          "peak_rss_gib": 4.662,
+          "ppl": 4.9021,
+          "ppl_err": 0.12092
+        },
+        "Q4_K_M + KV q4_0": {
+          "ctk": "q4_0",
+          "ctv": "q4_0",
+          "ctx": 2048,
+          "chunks": 8,
+          "time_s": 50.86,
+          "peak_rss_gib": 4.494,
+          "ppl": 4.9272,
+          "ppl_err": 0.12139
+        },
+        "Q4_K_M + KV kv_nq4_h": {
+          "ctk": "kv_nq4_h",
+          "ctv": "kv_nq4_h",
+          "ctx": 2048,
+          "chunks": 8,
+          "time_s": 51.16,
+          "peak_rss_gib": 4.487,
+          "ppl": 4.9396,
+          "ppl_err": 0.12176
+        },
+        "Q4_K_M + KV kv_nq2_h": {
+          "ctk": "kv_nq2_h",
+          "ctv": "kv_nq2_h",
+          "ctx": 2048,
+          "chunks": 8,
+          "time_s": 51.2,
+          "peak_rss_gib": 4.455,
+          "ppl": 5.6959,
+          "ppl_err": 0.13649
+        },
+        "laptop-8gb + kv_nq4_h": {
+          "ctk": "kv_nq4_h",
+          "ctv": "kv_nq4_h",
+          "ctx": 2048,
+          "chunks": 8,
+          "time_s": 50.52,
+          "peak_rss_gib": 2.857,
+          "ppl": 5.4966,
+          "ppl_err": 0.13483
+        }
+      },
+      "rotation_identity": {
+        "base_ppl_16": 7.5966,
+        "rot_ppl_16": 7.5934,
+        "abs_delta_ppl": 0.0032,
+        "rc_quant": 0,
+        "rc_ppl": 0
+      },
+      "generation_sanity": {
+        "rc": 0,
+        "sample": "070.182 I common_perf_print:    samplers time =       2.63 ms /   104 tokens\n0.02.070.182 I common_perf_print:        load time =     196.77 ms\n0.02.070.183 I common_perf_print: prompt eval time =     232.48 ms /    22 tokens (   10.57 ms per token,    94.63 tokens per second)\n0.02.070.184 I common_perf_print:        eval time =    1579.21 ms /    81 runs   (   19.50 ms per token,    51.29 tokens per second)\n0.02.070.184 I common_perf_print:       total time =    1816.04 ms /   103 tokens\n0.02.070.184 I common_perf_print: unaccounted time =       0.65 ms /   0.0 %      (total - sampling - prompt eval - eval) / (total)\n0.02.070.184 I common_perf_print:    graphs reused =         80\n0.02.070.185 I common_perf_print:   graph reallocs =          0    /     0        (same size) / (changed size)"
+      },
+      "q8_size_gib": 7.174
+    },
+    "stress-tier1-qwen2.5-14b": {
+      "tier": 1,
+      "title": "Impossible 64k-128k Context Window on 14B (24 GB Apple M4 Pro)",
+      "model": "Qwen2.5-14B-Instruct",
+      "repo": "bartowski/Qwen2.5-14B-Instruct-GGUF",
+      "variants": {
+        "Stock Q4_K_M": {
+          "size_gib": 8.371,
+          "ppl": 4.1138,
+          "ppl_err": 0.10183,
+          "ppl_time_s": 94.72,
+          "peak_rss_gib": 9.419,
+          "swap_delta_mib": 0.0,
+          "metal_pp512": 183.71,
+          "metal_tg128": 24.39
+        },
+        "Stock Q2_K": {
+          "size_gib": 5.374,
+          "ppl": 6.1415,
+          "ppl_err": 0.17,
+          "ppl_time_s": 97.25,
+          "peak_rss_gib": 6.47,
+          "swap_delta_mib": 0.0,
+          "metal_pp512": 178.26,
+          "metal_tg128": 20.84
+        },
+        "Vedic laptop-8gb": {
+          "size_gib": 5.022,
+          "ppl": 6.8063,
+          "ppl_err": 0.18934,
+          "ppl_time_s": 94.5,
+          "peak_rss_gib": 6.125,
+          "swap_delta_mib": 0.0,
+          "metal_pp512": 183.31,
+          "metal_tg128": 27.91
+        },
+        "Vedic laptop-16gb": {
+          "size_gib": 5.535,
+          "ppl": 5.957,
+          "ppl_err": 0.15918,
+          "ppl_time_s": 96.38,
+          "peak_rss_gib": 6.633,
+          "swap_delta_mib": 0.0,
+          "metal_pp512": 179.75,
+          "metal_tg128": 26.23
+        }
+      },
+      "long_context_stress": {
+        "Stock Q4_K_M + F16 KV @ 65536 (NIAH 32k)": {
+          "rc": 1,
+          "time_s": 6.01,
+          "peak_rss_gib": 11.176,
+          "swap_before_mib": 5851.1,
+          "swap_after_mib": 5851.1,
+          "swap_delta_mib": 0.0,
+          "ctx": 65536,
+          "ctk": "f16",
+          "ctv": "f16",
+          "passkey_expected": "VEDIC-32K-749281",
+          "passkey_found": false,
+          "tail_output": "reclaims\n              539756  page faults\n                   0  swaps\n                   0  block input operations\n                   0  block output operations\n                   0  messages sent\n                   0  messages received\n                   0  signals received\n                  13  voluntary context switches\n               25223  involuntary context switches\n         27008045594  instructions retired\n          8708386011  cycles elapsed\n         13083328784  peak memory footprint"
+        },
+        "Vedic laptop-8gb + kv_nq4_h @ 65536 (NIAH 32k)": {
+          "rc": 0,
+          "time_s": 276.46,
+          "peak_rss_gib": 8.378,
+          "swap_before_mib": 5851.1,
+          "swap_after_mib": 5851.1,
+          "swap_delta_mib": 0.0,
+          "ctx": 65536,
+          "ctk": "kv_nq4_h",
+          "ctv": "kv_nq4_h",
+          "passkey_expected": "VEDIC-32K-749281",
+          "passkey_found": true,
+          "tail_output": "reclaims\n              323763  page faults\n                   0  swaps\n                   0  block input operations\n                   0  block output operations\n                   0  messages sent\n                   0  messages received\n                   0  signals received\n                  29  voluntary context switches\n               53116  involuntary context switches\n         66822501966  instructions retired\n         12894936792  cycles elapsed\n          3702693040  peak memory footprint"
+        },
+        "Vedic laptop-8gb + kv_nq4_h @ 65536 (NIAH 60k)": {
+          "rc": 124,
+          "time_s": 600.0,
+          "peak_rss_gib": null,
+          "swap_before_mib": 5851.1,
+          "swap_after_mib": 5851.1,
+          "swap_delta_mib": 0.0,
+          "ctx": 65536,
+          "ctk": "kv_nq4_h",
+          "ctv": "kv_nq4_h",
+          "passkey_expected": "VEDIC-64K-918364",
+          "passkey_found": false,
+          "tail_output": " = 64\n\ttop_k = 40, top_p = 0.950, min_p = 0.050, xtc_probability = 0.000, xtc_threshold = 0.100, typical_p = 1.000, top_n_sigma = -1.000, temp = 0.000\n\tmirostat = 0, mirostat_lr = 0.100, mirostat_ent = 5.000, adaptive_target = -1.000, adaptive_decay = 0.900\n0.00.680.519 I sampler chain: logits -> ?penalties -> ?dry -> ?top-n-sigma -> top-k -> ?typical -> top-p -> min-p -> ?xtc -> temp-ext -> greedy \n0.00.680.520 I generate: n_ctx = 65536, n_batch = 1024, n_predict = 32, n_keep = 0\n0.00.680.520 I"
+        },
+        "Vedic laptop-8gb + kv_nq2_h @ 131072 (NIAH 32k)": {
+          "rc": 0,
+          "time_s": 361.32,
+          "peak_rss_gib": 8.644,
+          "swap_before_mib": 5851.1,
+          "swap_after_mib": 5851.1,
+          "swap_delta_mib": 0.0,
+          "ctx": 131072,
+          "ctk": "kv_nq2_h",
+          "ctv": "kv_nq2_h",
+          "passkey_expected": "VEDIC-32K-749281",
+          "passkey_found": false,
+          "tail_output": "reclaims\n                2228  page faults\n                   0  swaps\n                   0  block input operations\n                   0  block output operations\n                   0  messages sent\n                   0  messages received\n                   0  signals received\n                  79  voluntary context switches\n               53888  involuntary context switches\n         63252758831  instructions retired\n         12238497267  cycles elapsed\n          3907017976  peak memory footprint"
+        }
+      }
+    },
+    "stress-tier2-qwen2.5-32b": {
+      "tier": 2,
+      "title": "Impossible 32B Dense Flagship on 24 GB Apple M4 Pro (18.6 GiB Metal Cap)",
+      "model": "Qwen2.5-32B-Instruct",
+      "repo": "bartowski/Qwen2.5-32B-Instruct-GGUF",
+      "variants": {
+        "Stock Q4_K_M": {
+          "size_gib": 18.488,
+          "bench_rc": 1,
+          "bench_peak_rss_gib": 15.282,
+          "bench_swap_delta_mib": 0.0,
+          "ppl_rc": 0,
+          "ppl_time_s": 3.33,
+          "ppl_peak_rss_gib": 16.859,
+          "ppl_swap_delta_mib": 0.0
+        },
+        "Stock Q2_K": {
+          "size_gib": 11.467,
+          "bench_rc": 0,
+          "bench_peak_rss_gib": 11.59,
+          "bench_swap_delta_mib": -8.0,
+          "metal_pp512": 81.26,
+          "metal_tg128": 9.37,
+          "ppl_rc": 0,
+          "ppl_time_s": 110.44,
+          "ppl_peak_rss_gib": 12.773,
+          "ppl_swap_delta_mib": 0.0,
+          "ppl": 6.6513,
+          "ppl_err": 0.26431
+        },
+        "Vedic laptop-8gb": {
+          "size_gib": 10.71,
+          "bench_rc": 0,
+          "bench_peak_rss_gib": 8.451,
+          "bench_swap_delta_mib": 0.0,
+          "metal_pp512": 82.44,
+          "metal_tg128": 13.38,
+          "ppl_rc": 0,
+          "ppl_time_s": 107.24,
+          "ppl_peak_rss_gib": 11.991,
+          "ppl_swap_delta_mib": 0.0,
+          "ppl": 7.2962,
+          "ppl_err": 0.28718
+        },
+        "Vedic laptop-16gb": {
+          "size_gib": 11.84,
+          "bench_rc": 0,
+          "bench_peak_rss_gib": 8.739,
+          "bench_swap_delta_mib": -8.0,
+          "metal_pp512": 79.98,
+          "metal_tg128": 12.14,
+          "ppl_rc": 0,
+          "ppl_time_s": 110.02,
+          "ppl_peak_rss_gib": 13.12,
+          "ppl_swap_delta_mib": 0.0,
+          "ppl": 5.9279,
+          "ppl_err": 0.22306
+        }
+      },
+      "stress_comparison": {
+        "Stock Q4_K_M + F16 KV @ 16384": {
+          "rc": 1,
+          "time_s": 10.06,
+          "peak_rss_gib": 15.066,
+          "swap_before_mib": 5827.1,
+          "swap_after_mib": 5827.1,
+          "swap_delta_mib": 0.0,
+          "sample": "0 W decode: removing memory module entries for seq_id = 0, pos = [0, +inf)\n0.09.950.224 E cmn  common_promp: failed to eval\n       10.06 real         0.26 user         1.92 sys\n         16176889856  maximum resident set size\n                   0  average shared memory size\n                   0  average unshared data size\n                   0  average unshared stack size\n              294394  page reclaims\n             1193165  page faults\n                   0  swaps\n                   0  block input operations\n                   0  block output operations\n                   0  messages sent\n                   0  messages received\n                   0  signals received\n                  43  voluntary context switches\n               47455  involuntary context switches\n         26335008482  instructions retired\n          8705737608  cycles elapsed\n          4468541200  peak memory footprint"
+        },
+        "Vedic laptop-8gb + kv_nq4_h @ 16384": {
+          "rc": 0,
+          "time_s": 19.64,
+          "peak_rss_gib": 9.774,
+          "swap_before_mib": 5827.1,
+          "swap_after_mib": 5827.1,
+          "swap_delta_mib": 0.0,
+          "sample": "=        158\n0.19.545.618 I common_perf_print:   graph reallocs =          0    /     0        (same size) / (changed size)\n       19.64 real         0.44 user         1.24 sys\n         10494574592  maximum resident set size\n                   0  average shared memory size\n                   0  average unshared data size\n                   0  average unshared stack size\n               96128  page reclaims\n              694355  page faults\n                   0  swaps\n                   0  block input operations\n                   0  block output operations\n                   0  messages sent\n                   0  messages received\n                   0  signals received\n                  91  voluntary context switches\n               44689  involuntary context switches\n         21976550373  instructions retired\n          6491125576  cycles elapsed\n          1342940904  peak memory footprint"
+        },
+        "Vedic laptop-16gb + kv_nq4_h @ 16384": {
+          "rc": 0,
+          "time_s": 20.94,
+          "peak_rss_gib": 8.236,
+          "swap_before_mib": 5827.1,
+          "swap_after_mib": 5827.1,
+          "swap_delta_mib": 0.0,
+          "sample": "=        158\n0.20.823.745 I common_perf_print:   graph reallocs =          0    /     0        (same size) / (changed size)\n       20.93 real         0.44 user         1.48 sys\n          8843247616  maximum resident set size\n                   0  average shared memory size\n                   0  average unshared data size\n                   0  average unshared stack size\n               90301  page reclaims\n              769462  page faults\n                   0  swaps\n                   0  block input operations\n                   0  block output operations\n                   0  messages sent\n                   0  messages received\n                   0  signals received\n                 130  voluntary context switches\n               51763  involuntary context switches\n         23480447373  instructions retired\n          7466625648  cycles elapsed\n          1314220616  peak memory footprint"
+        }
+      },
+      "generation_sanity": {},
+      "imatrix_source": "none (pure zero-imatrix head-to-head)"
+    },
+    "stress-tier3-llama3.3-70b": {
+      "tier": 3,
+      "title": "Impossible 70B Dense Model Inside a 24 GB Retail Mac",
+      "model": "Llama-3.3-70B-Instruct",
+      "repo": "bartowski/Llama-3.3-70B-Instruct-GGUF",
+      "variants": {
+        "Stock Q2_K (-ngl 0, kv=f16)": {
+          "size_gib": 24.564,
+          "ngl": 0,
+          "ctk": "f16",
+          "ctx": 2048,
+          "gen_rc": 124,
+          "gen_time_s": 360.01,
+          "peak_rss_gib": null,
+          "swap_before_mib": 4919.6,
+          "swap_after_mib": 4751.6,
+          "swap_delta_mib": -168.1,
+          "sample": "ACCELERATE = 1 | REPACK = 1 | \n0.36.612.854 I \n0.36.613.383 I sampler seed: 4294967295\n0.36.613.437 I sampler params: \n\trepeat_last_n = 64, repeat_penalty = 1.000, frequency_penalty = 0.000, presence_penalty = 0.000\n\tdry_multiplier = 0.000, dry_base = 1.750, dry_allowed_length = 2, dry_penalty_last_n = 64\n\ttop_k = 40, top_p = 0.950, min_p = 0.050, xtc_probability = 0.000, xtc_threshold = 0.100, typical_p = 1.000, top_n_sigma = -1.000, temp = 0.000\n\tmirostat = 0, mirostat_lr = 0.100, mirostat_ent = 5.000, adaptive_target = -1.000, adaptive_decay = 0.900\n0.36.614.636 I sampler chain: logits -> ?penalties -> ?dry -> ?top-n-sigma -> top-k -> ?typical -> top-p -> min-p -> ?xtc -> temp-ext -> greedy \n0.36.614.639 I generate: n_ctx = 2048, n_batch = 2048, n_predict = 96, n_keep = 1\n0.36.614.639 I",
+          "ppl_rc": 0,
+          "ppl_time_s": 411.73,
+          "ppl": 6.2078,
+          "ppl_err": 0.32579
+        },
+        "Vedic laptop-8gb (-ngl 56, kv=kv_nq2_h)": {
+          "size_gib": 22.983,
+          "ngl": 56,
+          "ctk": "kv_nq2_h",
+          "ctx": 2048,
+          "gen_rc": 124,
+          "gen_time_s": 360.02,
+          "peak_rss_gib": null,
+          "swap_before_mib": 4751.6,
+          "swap_after_mib": 7155.0,
+          "swap_delta_mib": 2403.4,
+          "sample": "ACCELERATE = 1 | REPACK = 1 | \n0.28.633.310 I \n0.28.634.082 I sampler seed: 4294967295\n0.28.634.095 I sampler params: \n\trepeat_last_n = 64, repeat_penalty = 1.000, frequency_penalty = 0.000, presence_penalty = 0.000\n\tdry_multiplier = 0.000, dry_base = 1.750, dry_allowed_length = 2, dry_penalty_last_n = 64\n\ttop_k = 40, top_p = 0.950, min_p = 0.050, xtc_probability = 0.000, xtc_threshold = 0.100, typical_p = 1.000, top_n_sigma = -1.000, temp = 0.000\n\tmirostat = 0, mirostat_lr = 0.100, mirostat_ent = 5.000, adaptive_target = -1.000, adaptive_decay = 0.900\n0.28.634.468 I sampler chain: logits -> ?penalties -> ?dry -> ?top-n-sigma -> top-k -> ?typical -> top-p -> min-p -> ?xtc -> temp-ext -> greedy \n0.28.634.470 I generate: n_ctx = 2048, n_batch = 2048, n_predict = 96, n_keep = 1\n0.28.634.470 I",
+          "ppl_rc": 0,
+          "ppl_time_s": 178.67,
+          "ppl": 8951.9547,
+          "ppl_err": 622.02174
+        },
+        "Vedic laptop-8gb (-ngl 0, kv=kv_nq2_h)": {
+          "size_gib": 22.983,
+          "ngl": 0,
+          "ctk": "kv_nq2_h",
+          "ctx": 2048,
+          "gen_rc": 124,
+          "gen_time_s": 360.0,
+          "peak_rss_gib": null,
+          "swap_before_mib": 6962.8,
+          "swap_after_mib": 6930.8,
+          "swap_delta_mib": -32.0,
+          "sample": "ACCELERATE = 1 | REPACK = 1 | \n0.24.116.091 I \n0.24.116.618 I sampler seed: 4294967295\n0.24.116.628 I sampler params: \n\trepeat_last_n = 64, repeat_penalty = 1.000, frequency_penalty = 0.000, presence_penalty = 0.000\n\tdry_multiplier = 0.000, dry_base = 1.750, dry_allowed_length = 2, dry_penalty_last_n = 64\n\ttop_k = 40, top_p = 0.950, min_p = 0.050, xtc_probability = 0.000, xtc_threshold = 0.100, typical_p = 1.000, top_n_sigma = -1.000, temp = 0.000\n\tmirostat = 0, mirostat_lr = 0.100, mirostat_ent = 5.000, adaptive_target = -1.000, adaptive_decay = 0.900\n0.24.116.635 I sampler chain: logits -> ?penalties -> ?dry -> ?top-n-sigma -> top-k -> ?typical -> top-p -> min-p -> ?xtc -> temp-ext -> greedy \n0.24.116.636 I generate: n_ctx = 2048, n_batch = 2048, n_predict = 96, n_keep = 1\n0.24.116.636 I",
+          "ppl_rc": 0,
+          "ppl_time_s": 420.42,
+          "ppl": 8852.088,
+          "ppl_err": 612.22209
+        },
+        "Vedic ternary-native (-ngl 0, kv=kv_nq2_h)": {
+          "size_gib": 15.058,
+          "ngl": 0,
+          "ctk": "kv_nq2_h",
+          "ctx": 4096,
+          "gen_rc": 0,
+          "gen_time_s": 283.64,
+          "peak_rss_gib": 16.462,
+          "swap_before_mib": 6842.8,
+          "swap_after_mib": 6810.8,
+          "swap_delta_mib": -32.0,
+          "sample": " size) / (changed size)\n      283.63 real      2158.57 user         6.81 sys\n         17676468224  maximum resident set size\n                   0  average shared memory size\n                   0  average unshared data size\n                   0  average unshared stack size\n              172698  page reclaims\n             1182161  page faults\n                   0  swaps\n                   0  block input operations\n                   0  block output operations\n                   0  messages sent\n                   0  messages received\n                   0  signals received\n                 372  voluntary context switches\n              366106  involuntary context switches\n      52111367567132  instructions retired\n       7246101935424  cycles elapsed\n          2138485936  peak memory footprint",
+          "ppl_rc": 0,
+          "ppl_time_s": 220.68,
+          "ppl": 1773511.5251,
+          "ppl_err": 103534.44075
+        }
+      },
+      "live_generation": {},
+      "imatrix_source": "none",
+      "source_weights": "Llama-3.3-70B-Instruct-Q6_K (53.91 GiB)"
+    }
+  }
+}

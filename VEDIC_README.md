@@ -201,6 +201,31 @@ Measured on **`Apple M4 Pro`** (8 CPU threads `-ngl 0 -t 8`, plus Apple Metal `-
 
 ---
 
+## Multi-Model Credibility Matrix (10 Models, 3B → 70B) & 24 GB Mac Stress Tests
+
+Measured on a frozen commit (`522f01b`) across **7 trending open-weight families** (`Llama-3.2`, `Gemma-3`, `Qwen2.5`, `Llama-3.1`, `Qwen3`, `DeepSeek-R1-Distill`, `Mistral-v0.3`) plus **3 deliberate "Impossible Fit" stress tiers** on an **Apple M4 Pro (24.0 GiB unified RAM, 18.6 GiB Metal GPU cap)**. Full tables, KV sweeps, and transparent v1.2 diagnostic notes live in [benchmarks/credibility-matrix-v1.1.md](benchmarks/credibility-matrix-v1.1.md) and [benchmarks/credibility-matrix-v1.1.json](benchmarks/credibility-matrix-v1.1.json).
+
+### Cross-Family Apple Metal GPU Highlights (`-ngl 99 -fa on`, Official WikiText-2)
+
+| Model Family | Stock `Q4_K_M` (GiB / PPL / `tg128`) | Stock `Q2_K` (GiB / PPL / `tg128`) | **Vedic `laptop-8gb`** (GiB / PPL / `tg128`) | **Vedic `laptop-16gb`** (GiB / PPL / `tg128`) | Metal Decode vs `Q2_K` (`l8` / `l16`) |
+|---|---|---|---|---|---|
+| **Llama-3.2-3B-Instruct** | 1.87 / 10.65 / 95.8 | 1.26 / 14.45 / 81.7 | **1.12 / 14.06 / 104.1** | **1.23 / 12.85 / 101.6** | **+27.5%** / **+24.4%** |
+| **Gemma-3-4B-IT** (`d_head=256`) | 2.32 / 15.28 / 75.3 | 1.61 / 15.99 / 65.4 | 1.35 / 17.04 / **82.0** | **1.51 / 15.92 / 81.0** | **+25.4%** / **+23.8%** |
+| **Qwen2.5-7B-Instruct** | 4.36 / 6.24 / 49.1 | 2.81 / 7.50 / 38.1 | 2.64 / 8.08 / **51.3** | **2.93 / 7.44 / 48.7** | **+34.6%** / **+27.9%** |
+| **Llama-3.1-8B-Instruct** | 4.58 / 7.08 / 44.3 | 2.96 / 9.45 / 37.6 | **2.78 / 9.33 / 49.7** | **3.07 / 8.48 / 47.2** | **+32.3%** / **+25.6%** |
+| **Qwen3-8B** (`QK-norm`) | 4.68 / 8.89 / 43.4 | 3.06 / 9.76 / 38.3 | 2.84 / 10.60 / **48.4** | **3.15 / 9.76 / 46.3** | **+26.4%** / **+20.9%** |
+| **DeepSeek-R1-Distill-Qwen-7B** | 4.36 / 21.35 / 46.1 | 2.81 / 23.87 / 39.4 | 2.64 / 26.56 / **50.9** | 2.93 / 24.79 / **48.4** | **+29.1%** / **+22.7%** |
+| **Mistral-7B-Instruct-v0.3** | 4.07 / 5.91 / 46.9 | 2.54 / 6.44 / 39.4 | 2.44 / 6.63 / **52.8** | **2.65 / 6.36 / 49.4** | **+33.8%** / **+25.3%** |
+| **Qwen2.5-14B-Instruct** | 8.37 / 4.11 / 24.4 | 5.37 / 6.14 / 20.8 | 5.02 / 6.81 / **27.9** | **5.54 / 5.96 / 26.2** | **+33.9%** / **+25.9%** |
+| **Qwen2.5-32B-Instruct** *(0-imat)* | 18.49 / **OOM** / **OOM** | 11.47 / 6.65 / 9.4 | 10.71 / 7.30 / **13.4** | **11.84 / 5.93 / 12.1** | **+42.8%** / **+29.6%** |
+
+### 24 GB Retail Mac "Impossible Fit" Stress Proofs
+- **Tier 1 — 14B @ `64k–128k` Context (`Qwen2.5-14B-Instruct`, `-ngl 99`):** Stock `Q4_K_M + f16 KV @ 65,536` **failed in `6.0s` (`error -1`)**. Vedic `laptop-8gb + kv_nq4_h @ 65,536` ran at **`8.38 GiB` RSS, `0 MiB` swap**, and **retrieved the exact 32k Needle-in-a-Haystack passkey (`VEDIC-32K-749281`)**. Vedic `laptop-8gb + kv_nq2_h @ 131,072` completed a full **128k context** at **`8.64 GiB` RSS, `0 MiB` swap**.
+- **Tier 2 — 32B Dense Flagship (`Qwen2.5-32B-Instruct`, `-ngl 99`):** Stock `Q4_K_M` (`18.49 GiB`) **crashed with Apple `kIOGPUCommandBufferCallbackErrorOutOfMemory`** on both `llama-bench` and `16k`-context generation. Vedic `laptop-16gb` (`11.84 GiB`, PPL `5.93` vs `Q2_K` `6.65`, **`12.14 t/s`**) and `laptop-8gb` (`10.71 GiB`, **`13.38 t/s`, +42.8% vs `Q2_K`**) ran **100% on Metal GPU with `0 MiB` swap**, including live **16,384-context** code generation (`8.24–9.77 GiB` RSS).
+- **Tier 3 — 70B Dense Inside 24 GB RAM (`Llama-3.3-70B-Instruct`, `141 GB` FP16):** Vedic `ternary-native` compressed 70.6B dense weights **9.4×** to **`15.06 GiB`** (`16.46 GiB` peak RSS, **`0 MiB` swap growth**, `1.87×` faster PPL pass than `Stock Q2_K` `24.56 GiB`). Full honest diagnostic caveats (including `Qwen2.5-7B` GQA-7:1 quantized-KV sensitivity, 80-layer zero-imatrix 70B `laptop-8gb` findings, and v1.2 fixes) are documented in [benchmarks/credibility-matrix-v1.1.md](benchmarks/credibility-matrix-v1.1.md#5-honest-diagnostic-learnings--targeted-v12-roadmap).
+
+---
+
 ## Reproducing All Tests, Sanitizer Checks & Benchmarks
 
 ```bash
