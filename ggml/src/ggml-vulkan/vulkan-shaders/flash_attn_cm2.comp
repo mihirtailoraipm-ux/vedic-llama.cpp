@@ -61,8 +61,10 @@ float16_t faDecodeK(const decodeBufFA_K bl_in, const uint blockCoords[2], const 
         case GGML_TYPE_Q5_0: return dequantFuncQ5_0(decodeBufQ5_0(bl_in), blockCoords, coordInBlock);
         case GGML_TYPE_Q5_1: return dequantFuncQ5_1(decodeBufQ5_1(bl_in), blockCoords, coordInBlock);
         case GGML_TYPE_Q8_0: return dequantFuncQ8_0(decodeBufQ8_0(bl_in), blockCoords, coordInBlock);
-        case GGML_TYPE_IQ4_NL: return dequantFuncIQ4_NL(decodeBufIQ4_NL(bl_in), blockCoords, coordInBlock);
-        case GGML_TYPE_Q1_0: return dequantFuncQ1_0(decodeBufQ1_0(bl_in), blockCoords, coordInBlock);
+        case GGML_TYPE_IQ4_NL:   return dequantFuncIQ4_NL  (decodeBufIQ4_NL  (bl_in), blockCoords, coordInBlock);
+        case GGML_TYPE_KV_NQ4_H: return dequantFuncKV_NQ4_H(decodeBufKV_NQ4_H(bl_in), blockCoords, coordInBlock);
+        case GGML_TYPE_KV_NQ2_H: return dequantFuncKV_NQ2_H(decodeBufKV_NQ2_H(bl_in), blockCoords, coordInBlock);
+        case GGML_TYPE_Q1_0:     return dequantFuncQ1_0    (decodeBufQ1_0    (bl_in), blockCoords, coordInBlock);
         default: return float16_t(0);
     }
 }
@@ -76,8 +78,10 @@ float16_t faDecodeV(const decodeBufFA_V bl_in, const uint blockCoords[2], const 
         case GGML_TYPE_Q5_0: return dequantFuncQ5_0(decodeBufQ5_0(bl_in), blockCoords, coordInBlock);
         case GGML_TYPE_Q5_1: return dequantFuncQ5_1(decodeBufQ5_1(bl_in), blockCoords, coordInBlock);
         case GGML_TYPE_Q8_0: return dequantFuncQ8_0(decodeBufQ8_0(bl_in), blockCoords, coordInBlock);
-        case GGML_TYPE_IQ4_NL: return dequantFuncIQ4_NL(decodeBufIQ4_NL(bl_in), blockCoords, coordInBlock);
-        case GGML_TYPE_Q1_0: return dequantFuncQ1_0(decodeBufQ1_0(bl_in), blockCoords, coordInBlock);
+        case GGML_TYPE_IQ4_NL:   return dequantFuncIQ4_NL  (decodeBufIQ4_NL  (bl_in), blockCoords, coordInBlock);
+        case GGML_TYPE_KV_NQ4_H: return dequantFuncKV_NQ4_H(decodeBufKV_NQ4_H(bl_in), blockCoords, coordInBlock);
+        case GGML_TYPE_KV_NQ2_H: return dequantFuncKV_NQ2_H(decodeBufKV_NQ2_H(bl_in), blockCoords, coordInBlock);
+        case GGML_TYPE_Q1_0:     return dequantFuncQ1_0    (decodeBufQ1_0    (bl_in), blockCoords, coordInBlock);
         default: return float16_t(0);
     }
 }
@@ -92,7 +96,9 @@ f16vec4 faDecodeKVector(const decodeBufFA_K bl_in, const uint blockCoords[2], co
         case GGML_TYPE_Q5_0: return dequantFuncQ5_0_v(decodeBufQ5_0(bl_in), blockCoords, coordInBlock);
         case GGML_TYPE_Q5_1: return dequantFuncQ5_1_v(decodeBufQ5_1(bl_in), blockCoords, coordInBlock);
         case GGML_TYPE_Q8_0: return dequantFuncQ8_0_v(decodeBufQ8_0(bl_in), blockCoords, coordInBlock);
-        case GGML_TYPE_IQ4_NL: return dequantFuncIQ4_NL_v(decodeBufIQ4_NL(bl_in), blockCoords, coordInBlock);
+        case GGML_TYPE_IQ4_NL:   return dequantFuncIQ4_NL_v  (decodeBufIQ4_NL  (bl_in), blockCoords, coordInBlock);
+        case GGML_TYPE_KV_NQ4_H: return dequantFuncKV_NQ4_H_v(decodeBufKV_NQ4_H(bl_in), blockCoords, coordInBlock);
+        case GGML_TYPE_KV_NQ2_H: return dequantFuncKV_NQ2_H_v(decodeBufKV_NQ2_H(bl_in), blockCoords, coordInBlock);
         default: return f16vec4(0);
     }
 }
@@ -106,7 +112,9 @@ f16vec4 faDecodeVVector(const decodeBufFA_V bl_in, const uint blockCoords[2], co
         case GGML_TYPE_Q5_0: return dequantFuncQ5_0_v(decodeBufQ5_0(bl_in), blockCoords, coordInBlock);
         case GGML_TYPE_Q5_1: return dequantFuncQ5_1_v(decodeBufQ5_1(bl_in), blockCoords, coordInBlock);
         case GGML_TYPE_Q8_0: return dequantFuncQ8_0_v(decodeBufQ8_0(bl_in), blockCoords, coordInBlock);
-        case GGML_TYPE_IQ4_NL: return dequantFuncIQ4_NL_v(decodeBufIQ4_NL(bl_in), blockCoords, coordInBlock);
+        case GGML_TYPE_IQ4_NL:   return dequantFuncIQ4_NL_v  (decodeBufIQ4_NL  (bl_in), blockCoords, coordInBlock);
+        case GGML_TYPE_KV_NQ4_H: return dequantFuncKV_NQ4_H_v(decodeBufKV_NQ4_H(bl_in), blockCoords, coordInBlock);
+        case GGML_TYPE_KV_NQ2_H: return dequantFuncKV_NQ2_H_v(decodeBufKV_NQ2_H(bl_in), blockCoords, coordInBlock);
         default: return f16vec4(0);
     }
 }

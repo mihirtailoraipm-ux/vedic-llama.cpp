@@ -3850,7 +3850,7 @@ static void llama_model_quantize_impl(const std::string & fname_inp, const std::
 
         // If we've decided to quantize to the same type the tensor is already in then there's nothing to do
         // (unless Vedic offline rotation or sparse column-strip transposition must transform this tensor).
-        const bool vedic_transform  = vedic_rot.needs_transform(tm.name);
+        const bool vedic_transform  = vedic_rot.needs_transform(tm.name, tensor->ne[0]);
         const bool vedic_sparse_col = vedic_rot.is_sparse_col_tensor(tm.name, new_type, tensor->ne[1]);
         bool quantize = cur_type != new_type || vedic_transform || vedic_sparse_col;
 
@@ -3995,7 +3995,10 @@ static void llama_model_quantize_impl(const std::string & fname_inp, const std::
                     const int64_t nchunk = (nelements_cur + chunk_size - 1)/chunk_size;
                     const int64_t nthread_use = nthread > 1 ? std::max((int64_t)1, std::min((int64_t)nthread, nchunk)) : 1;
 
-                    const size_t size_cur = llama_tensor_quantize_impl(new_type, f32_data, work.data(), chunk_size, ir, nrows_cur, nrows_per_expert, n_per_row, imatrix, workers, nthread_use);
+                    std::vector<float> vedic_imat_buf;
+                    const float * imatrix_use = vedic_rot.project_imatrix(tm.name, imatrix, n_per_row, vedic_imat_buf);
+
+                    const size_t size_cur = llama_tensor_quantize_impl(new_type, f32_data, work.data(), chunk_size, ir, nrows_cur, nrows_per_expert, n_per_row, imatrix_use, workers, nthread_use);
 
                     fout.write((const char *) work.data(), size_cur);
                     new_size += size_cur;
@@ -4060,6 +4063,7 @@ llama_model_quantize_params llama_model_quantize_default_params() {
         /*.abort_callback_data         =*/ nullptr,
         /*.dkl_probes                  =*/ nullptr,
         /*.vedic_rotate                =*/ false,
+        /*.vedic_rotate_postnorm       =*/ false,
         /*.vedic_rotate_ffn_down       =*/ true,
         /*.vedic_seed                  =*/ 0,
         /*.vedic_preset                =*/ LLAMA_VEDIC_PRESET_NONE,

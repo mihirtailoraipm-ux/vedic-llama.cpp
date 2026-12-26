@@ -29,10 +29,13 @@ extern "C" {
 
 // Tag namespace for deterministic SplitMix64 Rademacher sign streams
 enum vedic_sign_tag {
-    VEDIC_SIGN_TAG_RESIDUAL  = 1, // Residual stream orthogonal Q (offline folded)
-    VEDIC_SIGN_TAG_ATTN_K    = 2, // Per-head Q/K online FWHT
-    VEDIC_SIGN_TAG_ATTN_V    = 3, // Per-head V online FWHT (folded into W_O)
-    VEDIC_SIGN_TAG_FFN_DOWN  = 4, // Post-SwiGLU dense W_down input FWHT
+    VEDIC_SIGN_TAG_RESIDUAL      = 1, // Residual stream orthogonal Q (offline folded)
+    VEDIC_SIGN_TAG_ATTN_K        = 2, // Per-head Q/K online FWHT
+    VEDIC_SIGN_TAG_ATTN_V        = 3, // Per-head V online FWHT (folded into W_O)
+    VEDIC_SIGN_TAG_FFN_DOWN      = 4, // Post-SwiGLU dense W_down input FWHT
+    VEDIC_SIGN_TAG_POSTNORM_ATTN = 5, // Post-attn_norm online FWHT (wq, wk, wv)
+    VEDIC_SIGN_TAG_POSTNORM_FFN  = 6, // Post-ffn_norm online FWHT (ffn_gate, ffn_up)
+    VEDIC_SIGN_TAG_POSTNORM_OUT  = 7, // Post-output_norm online FWHT (untied output.weight)
 };
 
 // Nikhilam Base-Offset 4-Bit Hadamard-Rotated KV Cache Block
@@ -238,7 +241,28 @@ GGML_API void   quantize_row_vtq1_5_h_ref(const float * GGML_RESTRICT x, block_v
 GGML_API void   quantize_row_vtq1_5_h    (const float * GGML_RESTRICT x, void           * GGML_RESTRICT y, int64_t k);
 GGML_API void   dequantize_row_vtq1_5_h  (const block_vtq1_5_h * GGML_RESTRICT x, float * GGML_RESTRICT y, int64_t k);
 GGML_API size_t quantize_vtq1_5_h        (const float * GGML_RESTRICT src, void * GGML_RESTRICT dst, int64_t nrow, int64_t n_per_row, const float * quant_weights);
-GGML_API void   ggml_vec_dot_vtq1_5_h_f32(int n, float * GGML_RESTRICT s, size_t bs, const void * GGML_RESTRICT vx, size_t bx, const void * GGML_RESTRICT vy, size_t by, int nrc);
+GGML_API void   ggml_vec_dot_vtq1_5_h_f32 (int n, float * GGML_RESTRICT s, size_t bs, const void * GGML_RESTRICT vx, size_t bx, const void * GGML_RESTRICT vy, size_t by, int nrc);
+GGML_API void   ggml_vec_dot_vtq1_5_h_q8_K(int n, float * GGML_RESTRICT s, size_t bs, const void * GGML_RESTRICT vx, size_t bx, const void * GGML_RESTRICT vy, size_t by, int nrc);
+
+// Multi-row simultaneous CPU GEMV (4 rows of W sharing 1 L1 load of Q8_K activations)
+GGML_API void   ggml_vedic_gemv_4rows(
+        enum ggml_type          type,
+        int                     n,
+        float                 * GGML_RESTRICT dst4,
+        const void            * GGML_RESTRICT vx0,
+        size_t                  bx,
+        const void            * GGML_RESTRICT vy);
+
+// 4x4 Register-Blocked CPU GEMM Tile (4 rows of W unpacked ONCE across 4 Q8_K activation columns!)
+GGML_API void   ggml_vedic_gemm_4x4(
+        enum ggml_type          type,
+        int                     n,
+        float                 * GGML_RESTRICT dst00,
+        size_t                  bdst_col,
+        const void            * GGML_RESTRICT vx0,
+        size_t                  bx,
+        const void            * GGML_RESTRICT vy0,
+        size_t                  by);
 
 GGML_API void   quantize_row_vq2_s_ref  (const float * GGML_RESTRICT x, block_vq2_s_col * GGML_RESTRICT y, int64_t k);
 GGML_API void   quantize_row_vq2_s      (const float * GGML_RESTRICT x, void            * GGML_RESTRICT y, int64_t k);

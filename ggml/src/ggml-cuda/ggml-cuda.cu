@@ -39,6 +39,7 @@
 #include "ggml-cuda/norm.cuh"
 #include "ggml-cuda/opt-step-adamw.cuh"
 #include "ggml-cuda/opt-step-sgd.cuh"
+#include "ggml-cuda/vedic-ops.cuh"
 #include "ggml-cuda/out-prod.cuh"
 #include "ggml-cuda/pad.cuh"
 #include "ggml-cuda/pool2d.cuh"
@@ -2336,6 +2337,12 @@ static bool ggml_cuda_compute_forward(ggml_backend_cuda_context & ctx, struct gg
         case GGML_OP_OPT_STEP_SGD:
             ggml_cuda_opt_step_sgd(ctx, dst);
             break;
+        case GGML_OP_VEDIC_FWHT:
+            ggml_cuda_op_vedic_fwht(ctx, dst);
+            break;
+        case GGML_OP_VEDIC_SPARSE_AXPY:
+            ggml_cuda_op_vedic_sparse_axpy(ctx, dst);
+            break;
         case GGML_OP_SOLVE_TRI:
             ggml_cuda_op_solve_tri(ctx, dst);
             break;
@@ -3734,6 +3741,11 @@ static bool ggml_backend_cuda_device_supports_op(ggml_backend_dev_t dev, const g
                     case GGML_TYPE_Q2_0:
                     case GGML_TYPE_TQ1_0:
                     case GGML_TYPE_TQ2_0:
+                    case GGML_TYPE_KV_NQ4_H:
+                    case GGML_TYPE_KV_NQ2_H:
+                    case GGML_TYPE_VQ2_H:
+                    case GGML_TYPE_VQ3_H:
+                    case GGML_TYPE_VTQ1_5_H:
                     case GGML_TYPE_Q4_0:
                     case GGML_TYPE_Q4_1:
                     case GGML_TYPE_Q5_0:
@@ -3793,6 +3805,11 @@ static bool ggml_backend_cuda_device_supports_op(ggml_backend_dev_t dev, const g
                     case GGML_TYPE_IQ1_S:
                     case GGML_TYPE_IQ1_M:
                     case GGML_TYPE_IQ4_XS:
+                    case GGML_TYPE_KV_NQ4_H:
+                    case GGML_TYPE_KV_NQ2_H:
+                    case GGML_TYPE_VQ2_H:
+                    case GGML_TYPE_VQ3_H:
+                    case GGML_TYPE_VTQ1_5_H:
                         return true;
                     case GGML_TYPE_IQ4_NL:
                     case GGML_TYPE_MXFP4:
@@ -3813,7 +3830,8 @@ static bool ggml_backend_cuda_device_supports_op(ggml_backend_dev_t dev, const g
                            (
                                (op->type == GGML_TYPE_F32 || op->type == GGML_TYPE_F16 || op->type == GGML_TYPE_BF16 || op->type == GGML_TYPE_F8_E4M3 ||
                                op->type == GGML_TYPE_Q4_0 || op->type == GGML_TYPE_Q4_1 || op->type == GGML_TYPE_Q5_0 ||
-                               op->type == GGML_TYPE_Q5_1 || op->type == GGML_TYPE_Q8_0 || op->type == GGML_TYPE_IQ4_NL) &&
+                               op->type == GGML_TYPE_Q5_1 || op->type == GGML_TYPE_Q8_0 || op->type == GGML_TYPE_IQ4_NL ||
+                               op->type == GGML_TYPE_KV_NQ4_H || op->type == GGML_TYPE_KV_NQ2_H) &&
                                (op->src[0]->type == GGML_TYPE_F32 || op->src[0]->type == GGML_TYPE_BF16)
                            ) || (
                                op->type == GGML_TYPE_F16 && op->src[0]->type == GGML_TYPE_F16
@@ -3878,6 +3896,14 @@ static bool ggml_backend_cuda_device_supports_op(ggml_backend_dev_t dev, const g
                     return true;
                 }
                 if (src0_type == GGML_TYPE_F32 && src1_type == GGML_TYPE_IQ4_NL) {
+                    return true;
+                }
+                if (src0_type == GGML_TYPE_F32 && (src1_type == GGML_TYPE_KV_NQ4_H || src1_type == GGML_TYPE_KV_NQ2_H)) {
+                    return true;
+                }
+                if ((src0_type == GGML_TYPE_KV_NQ4_H || src0_type == GGML_TYPE_KV_NQ2_H ||
+                     src0_type == GGML_TYPE_VQ2_H    || src0_type == GGML_TYPE_VQ3_H    ||
+                     src0_type == GGML_TYPE_VTQ1_5_H) && src1_type == GGML_TYPE_F32) {
                     return true;
                 }
                 if (src0_type == GGML_TYPE_F32 && src1_type == GGML_TYPE_I32) {
@@ -4128,7 +4154,38 @@ static bool ggml_backend_cuda_device_supports_op(ggml_backend_dev_t dev, const g
                 (op->src[3] == nullptr || op->src[3]->type == op->type);
         case GGML_OP_FLASH_ATTN_EXT:
             // Q is read as F32 (a BF16 Q is not supported yet)
+            if ((op->src[1]->type == GGML_TYPE_KV_NQ4_H || op->src[1]->type == GGML_TYPE_KV_NQ2_H) && (op->src[1]->ne[0] % 128 != 0)) {
+                return false;
+            }
+            if ((op->src[2]->type == GGML_TYPE_KV_NQ4_H || op->src[2]->type == GGML_TYPE_KV_NQ2_H) && (op->src[2]->ne[0] % 128 != 0)) {
+                return false;
+            }
             return op->src[0]->type == GGML_TYPE_F32 && ggml_cuda_flash_attn_ext_supported(dev_ctx->device, op);
+        case GGML_OP_VEDIC_FWHT:
+            {
+                if (!ggml_is_contiguous_rows(op->src[0]) || !ggml_is_contiguous_rows(op)) {
+                    return false;
+                }
+                if (op->src[0]->type != op->type || (op->type != GGML_TYPE_F32 && op->type != GGML_TYPE_F16)) {
+                    return false;
+                }
+                const int32_t block_size = ggml_get_op_params_i32(op, 0);
+                return block_size >= 2 && block_size <= 512 &&
+                       ((block_size & (block_size - 1)) == 0) &&
+                       (op->src[0]->ne[0] % block_size == 0) &&
+                       ggml_nrows(op->src[0]) <= UINT32_MAX;
+            }
+        case GGML_OP_VEDIC_SPARSE_AXPY:
+            {
+                if (op->src[0]->type != GGML_TYPE_VQ2_S || op->src[1]->type != GGML_TYPE_F32 || op->type != GGML_TYPE_F32) {
+                    return false;
+                }
+                if (!ggml_is_contiguous(op->src[0]) || !ggml_is_contiguous_rows(op->src[1]) || !ggml_is_contiguous_rows(op)) {
+                    return false;
+                }
+                return op->src[0]->ne[0] % 64 == 0 &&
+                       (op->src[1]->ne[1] * op->src[1]->ne[2] * op->src[1]->ne[3]) <= UINT32_MAX;
+            }
         case GGML_OP_FILL:
             // BF16 is needed by the generic reduction of BF16 partial sums in the meta backend (the NCCL path takes F32 only)
             return op->type == GGML_TYPE_F32 || op->type == GGML_TYPE_F16 || op->type == GGML_TYPE_BF16;

@@ -1106,3 +1106,79 @@ typedef decltype(kernel_vedic_fwht<float>) kernel_vedic_fwht_f_t;
 
 template [[host_name("kernel_vedic_fwht_f16")]] kernel kernel_vedic_fwht_h_t kernel_vedic_fwht<half>;
 template [[host_name("kernel_vedic_fwht_f32")]] kernel kernel_vedic_fwht_f_t kernel_vedic_fwht<float>;
+
+// Vilokanam Uniform-Warp Column-Strip Sparse AXPY Kernel (VQ2_S: 18B / 64 weights, zero DRAM on skipped cols!)
+typedef struct {
+    half    d;
+    uint8_t qs[16];
+} vedic_metal_vq2_s_col;
+static_assert(sizeof(vedic_metal_vq2_s_col) == 18, "wrong vedic_metal_vq2_s_col size");
+
+[[host_name("kernel_vedic_sparse_axpy_vq2_s_f32")]]
+kernel void kernel_vedic_sparse_axpy_vq2_s_f32(
+        constant ggml_metal_kargs_vedic_sparse_axpy & args,
+        device const char * src0,
+        device const char * src1,
+        device       char * dst,
+        uint3 tgpig[[threadgroup_position_in_grid]],
+        uint3 tpitg[[thread_position_in_threadgroup]]) {
+    // High-occupancy 8-warp (256-thread) half-strip parallel reduction (Option 3B):
+    // Grid X = n_strips * 2 (32 outputs per threadgroup); 8 SIMDgroups stride 8 columns in parallel.
+    const int32_t hs  = (int32_t) tgpig.x;
+    const int32_t s   = hs >> 1;
+    const int32_t sub = hs & 1;
+    const int32_t tok = (int32_t) tgpig.y;
+    const int32_t tid = (int32_t) tpitg.x;
+    if (s >= args.n_strips || tid >= 256) {
+        return;
+    }
+
+    const int32_t ne112 = args.ne11 * args.ne12;
+    const int32_t i3 = tok / ne112;
+    const int32_t rem = tok - i3 * ne112;
+    const int32_t i2 = rem / args.ne11;
+    const int32_t i1 = rem - i2 * args.ne11;
+
+    device const vedic_metal_vq2_s_col * W_col = (device const vedic_metal_vq2_s_col *) src0;
+    device const float * h_row = (device const float *) (src1 + (uint64_t)i1 * args.nb11 + (uint64_t)i2 * args.nb12 + (uint64_t)i3 * args.nb13);
+    device       float * y_row = (device       float *) (dst  + (uint64_t)i1 * args.nb1  + (uint64_t)i2 * args.nb2  + (uint64_t)i3 * args.nb3);
+
+    const int32_t warp_id = tid >> 5;       // 0..7
+    const int32_t lane32  = tid & 31;       // 0..31
+    const short   lane16  = (short)(lane32 & 15);
+    const short   shift   = (short)((sub * 2 + (lane32 >> 4)) * 2);
+    const float   tau     = args.tau;
+
+    threadgroup float sh_buf[256];
+    float acc = 0.0f;
+
+    for (int32_t j_base = 0; j_base < args.n_in; j_base += 256) {
+        const int32_t j_load = j_base + tid;
+        sh_buf[tid] = (j_load < args.n_in) ? h_row[j_load] : 0.0f;
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+
+        const int32_t k_lim = min(256, args.n_in - j_base);
+        for (int32_t k = warp_id; k < k_lim; k += 8) {
+            const float hj = sh_buf[k];
+            // Uniform across all 32 threads in this SIMDgroup: skips entire W_col global read when inactive!
+            if (tau > 0.0f ? (fabs(hj) < tau) : (hj == 0.0f)) {
+                continue;
+            }
+            device const vedic_metal_vq2_s_col & blk = W_col[(int64_t)(j_base + k) * args.n_strips + s];
+            const uint8_t code = (blk.qs[lane16] >> shift) & 3u;
+            acc = fma(hj * (float) blk.d, (float)(2 * (int) code - 3), acc);
+        }
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+    }
+
+    sh_buf[tid] = acc;
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+
+    if (warp_id == 0) {
+        const float sum01 = sh_buf[  0 + lane32] + sh_buf[ 32 + lane32];
+        const float sum23 = sh_buf[ 64 + lane32] + sh_buf[ 96 + lane32];
+        const float sum45 = sh_buf[128 + lane32] + sh_buf[160 + lane32];
+        const float sum67 = sh_buf[192 + lane32] + sh_buf[224 + lane32];
+        y_row[s * 64 + sub * 32 + lane32] = (sum01 + sum23) + (sum45 + sum67);
+    }
+}

@@ -292,6 +292,101 @@ void quantize(uint dst_idx, uint src_idx)
 }
 #endif
 
+#if defined(DATA_A_KV_NQ4_H)
+void quantize(uint dst_idx, uint src_idx)
+{
+    float xmin = S_TO_FLOAT(data_s[src_idx]);
+    float xmax = xmin;
+    for (int j = 1; j < QUANT_K_KV_NQ4_H; ++j) {
+        const float v = S_TO_FLOAT(data_s[src_idx + j]);
+        xmin = min(xmin, v);
+        xmax = max(xmax, v);
+    }
+
+    const float d    = (xmax - xmin) / 15.0f;
+    const float base = xmin + 8.0f * d;
+    data_q[dst_idx].d    = float16_t(d);
+    data_q[dst_idx].base = float16_t(base);
+
+    const vec2  db_f   = unpackHalf2x16(packHalf2x16(vec2(d, base)));
+    const float d_f    = db_f.x;
+    const float base_f = db_f.y;
+    const float id_f   = (d_f > 0.0f) ? (1.0f / d_f) : ((d > 0.0f) ? (1.0f / d) : 0.0f);
+
+    for (int i = 0; i < QUANT_K_KV_NQ4_H / 2; ++i) {
+        const float v0 = (S_TO_FLOAT(data_s[src_idx + 2 * i + 0]) - base_f) * id_f;
+        const float v1 = (S_TO_FLOAT(data_s[src_idx + 2 * i + 1]) - base_f) * id_f;
+        const int q0 = clamp(int(roundEven(v0)) + 8, 0, 15);
+        const int q1 = clamp(int(roundEven(v1)) + 8, 0, 15);
+        data_q[dst_idx].qs[i] = uint8_t(uint(q0) | (uint(q1) << 4u));
+    }
+}
+#endif
+
+#if defined(DATA_A_KV_NQ2_H)
+void quantize(uint dst_idx, uint src_idx)
+{
+    float sum_val = 0.0f;
+    for (int i = 0; i < QUANT_K_KV_NQ2_H; ++i) {
+        sum_val += S_TO_FLOAT(data_s[src_idx + i]);
+    }
+    const float mean = sum_val * (1.0f / float(QUANT_K_KV_NQ2_H));
+
+    float var = 0.0f;
+    for (int i = 0; i < QUANT_K_KV_NQ2_H; ++i) {
+        const float diff = S_TO_FLOAT(data_s[src_idx + i]) - mean;
+        var += diff * diff;
+    }
+    float base = mean;
+    float d    = 0.50f * sqrt(var * (1.0f / float(QUANT_K_KV_NQ2_H)));
+
+    if (d > 1e-12f) {
+        for (int iter = 0; iter < 3; ++iter) {
+            const float inv_d = 1.0f / d;
+            float sum_q  = 0.0f;
+            float sum_qq = 0.0f;
+            float sum_xq = 0.0f;
+            for (int i = 0; i < QUANT_K_KV_NQ2_H; ++i) {
+                const float xi = S_TO_FLOAT(data_s[src_idx + i]);
+                const float z  = (xi - base) * inv_d;
+                const float q  = (z < -2.0f) ? -3.0f : ((z < 0.0f) ? -1.0f : ((z < 2.0f) ? 1.0f : 3.0f));
+                sum_q  += q;
+                sum_qq += q * q;
+                sum_xq += xi * q;
+            }
+            const float n_f = float(QUANT_K_KV_NQ2_H);
+            const float det = n_f * sum_qq - sum_q * sum_q;
+            if (abs(det) > 1e-9f) {
+                const float new_base = (sum_qq * sum_val - sum_q * sum_xq) / det;
+                const float new_d    = (n_f    * sum_xq  - sum_q * sum_val) / det;
+                if (new_d > 1e-12f) {
+                    base = new_base;
+                    d    = new_d;
+                }
+            }
+        }
+    }
+
+    data_q[dst_idx].d    = float16_t(d);
+    data_q[dst_idx].base = float16_t(base);
+
+    const vec2  db_f   = unpackHalf2x16(packHalf2x16(vec2(d, base)));
+    const float d_f    = db_f.x;
+    const float base_f = db_f.y;
+    const float inv_df = (d_f > 0.0f) ? (1.0f / d_f) : 0.0f;
+
+    for (int i = 0; i < QUANT_K_KV_NQ2_H / 4; ++i) {
+        uint packed = 0u;
+        for (int j = 0; j < 4; ++j) {
+            const float z = (S_TO_FLOAT(data_s[src_idx + 4 * i + j]) - base_f) * inv_df;
+            const uint code = (z < -2.0f) ? 0u : ((z < 0.0f) ? 1u : ((z < 2.0f) ? 2u : 3u));
+            packed |= (code << uint(2 * j));
+        }
+        data_q[dst_idx].qs[i] = uint8_t(packed);
+    }
+}
+#endif
+
 #if defined(DATA_A_F32) || defined(DATA_A_F16)
 void quantize(uint dst_idx, uint src_idx)
 {

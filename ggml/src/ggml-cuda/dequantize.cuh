@@ -91,6 +91,86 @@ static __device__ __forceinline__ void dequantize_tq2_0(const void * vx, const i
     v.y = (((x[ib].qs[base + 1] >> shift) & 3) - 1) * d;
 }
 
+static __device__ __forceinline__ void dequantize_kv_nq4_h(const void * vx, const int64_t ib, const int iqs, float2 & v) {
+    const block_kv_nq4_h * x = (const block_kv_nq4_h *) vx;
+
+    const float d    = vedic_cuda_fp16_to_fp32(x[ib].d);
+    const float base = vedic_cuda_fp16_to_fp32(x[ib].base);
+    const uint8_t b  = x[ib].qs[iqs >> 1];
+
+    v.x = base + d * (float(b & 0x0F) - 8.0f);
+    v.y = base + d * (float(b >>   4) - 8.0f);
+}
+
+static __device__ __forceinline__ void dequantize_kv_nq2_h(const void * vx, const int64_t ib, const int iqs, float2 & v) {
+    const block_kv_nq2_h * x = (const block_kv_nq2_h *) vx;
+
+    const float d    = vedic_cuda_fp16_to_fp32(x[ib].d);
+    const float base = vedic_cuda_fp16_to_fp32(x[ib].base);
+    const uint8_t b  = x[ib].qs[iqs >> 2] >> ((iqs & 2) * 2);
+
+    v.x = base + d * float(2 * int(b & 0x03)        - 3);
+    v.y = base + d * float(2 * int((b >> 2) & 0x03) - 3);
+}
+
+static __device__ __forceinline__ void dequantize_vq2_h(const void * vx, const int64_t ib, const int iqs, float2 & v) {
+    const block_vq2_h * x = (const block_vq2_h *) vx;
+
+    const float d    = vedic_cuda_fp16_to_fp32(x[ib].d);
+    const float dmin = vedic_cuda_fp16_to_fp32(x[ib].dmin);
+    const int sb     = iqs >> 4;
+    const int lane   = iqs & 15;
+    const int chunk  = sb >> 2;
+    const int shift  = (sb & 3) * 2;
+    const uint8_t sm = x[ib].scales[sb];
+    const float dl   = d * float(sm & 0x0F);
+    const float ml   = dmin * float(sm >> 4);
+
+    const int q0 = (x[ib].qs[chunk * 16 + lane + 0] >> shift) & 3;
+    const int q1 = (x[ib].qs[chunk * 16 + lane + 1] >> shift) & 3;
+
+    v.x = dl * float(q0) - ml;
+    v.y = dl * float(q1) - ml;
+}
+
+static __device__ __forceinline__ void dequantize_vq3_h(const void * vx, const int64_t ib, const int iqs, float2 & v) {
+    const block_vq3_h * x = (const block_vq3_h *) vx;
+
+    const float d     = vedic_cuda_fp16_to_fp32(x[ib].d);
+    const float dmin  = vedic_cuda_fp16_to_fp32(x[ib].dmin);
+    const int sb      = iqs >> 4;
+    const int lane    = iqs & 15;
+    const int chunk   = sb >> 2;
+    const int shift   = (sb & 3) * 2;
+    const int hchunk  = sb >> 3;
+    const int hshift  = sb & 7;
+    const uint8_t sm  = x[ib].scales[sb];
+    const float dl    = d * float(sm & 0x0F);
+    const float ml    = dmin * float(sm >> 4);
+
+    const int q0 = ((x[ib].qs_lo[chunk * 16 + lane + 0] >> shift) & 3) | (((x[ib].qs_hi[hchunk * 16 + lane + 0] >> hshift) & 1) << 2);
+    const int q1 = ((x[ib].qs_lo[chunk * 16 + lane + 1] >> shift) & 3) | (((x[ib].qs_hi[hchunk * 16 + lane + 1] >> hshift) & 1) << 2);
+
+    v.x = dl * float(q0) - ml;
+    v.y = dl * float(q1) - ml;
+}
+
+static __device__ __forceinline__ int vtq1_5_h_symbol(const block_vtq1_5_h * x, const int e) {
+    constexpr uint32_t pow3[5] = {1u, 3u, 9u, 27u, 81u};
+    const uint32_t raw  = x->qs[e / 5];
+    const uint32_t code = raw < 243u ? raw : 121u;
+    const uint32_t r    = (uint32_t)(e % 5);
+    return int((code / pow3[r]) % 3u) - 1;
+}
+
+static __device__ __forceinline__ void dequantize_vtq1_5_h(const void * vx, const int64_t ib, const int iqs, float2 & v) {
+    const block_vtq1_5_h * x = (const block_vtq1_5_h *) vx;
+    const float d = x[ib].d;
+
+    v.x = float(vtq1_5_h_symbol(x + ib, iqs + 0)) * d;
+    v.y = float(vtq1_5_h_symbol(x + ib, iqs + 1)) * d;
+}
+
 static __device__ __forceinline__ void dequantize_q4_0(const void * vx, const int64_t ib, const int iqs, float2 & v){
     const block_q4_0 * x = (const block_q4_0 *) vx;
 

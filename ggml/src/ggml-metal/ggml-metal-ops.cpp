@@ -413,6 +413,10 @@ static int ggml_metal_op_encode_impl(ggml_metal_op_t ctx, int idx) {
             {
                 n_fuse = ggml_metal_op_vedic_fwht(ctx, idx);
             } break;
+        case GGML_OP_VEDIC_SPARSE_AXPY:
+            {
+                n_fuse = ggml_metal_op_vedic_sparse_axpy(ctx, idx);
+            } break;
         case GGML_OP_GROUP_NORM:
             {
                 n_fuse = ggml_metal_op_group_norm(ctx, idx);
@@ -2906,6 +2910,7 @@ static int ggml_metal_op_mul_mat_impl(ggml_metal_op_t ctx, int idx) {
            op->src[0]->type == GGML_TYPE_Q3_K ||
            op->src[0]->type == GGML_TYPE_VQ2_H ||
            op->src[0]->type == GGML_TYPE_VQ3_H ||
+           op->src[0]->type == GGML_TYPE_VTQ1_5_H ||
            false) && (ne11 >= 4 && ne11 <= 8)
          )
         )
@@ -4831,6 +4836,63 @@ int ggml_metal_op_vedic_fwht(ggml_metal_op_t ctx, int idx) {
     ggml_metal_encoder_set_buffer  (enc, bid_dst,  2);
 
     ggml_metal_encoder_dispatch_threadgroups(enc, n_blocks, ne01, ne02 * ne03, nth, 1, 1);
+
+    return 1;
+}
+
+int ggml_metal_op_vedic_sparse_axpy(ggml_metal_op_t ctx, int idx) {
+    ggml_tensor * op = ctx->node(idx);
+
+    ggml_metal_library_t lib = ctx->lib;
+    ggml_metal_encoder_t enc = ctx->enc;
+
+    const ggml_tensor * w_col = op->src[0];
+    const ggml_tensor * h     = op->src[1];
+
+    GGML_TENSOR_LOCALS( int32_t, ne0, w_col, ne);
+    GGML_TENSOR_LOCALS( int32_t, ne1, h,     ne);
+    GGML_TENSOR_LOCALS(uint64_t, nb1, h,     nb);
+    GGML_TENSOR_LOCALS(uint64_t, nb,  op,    nb);
+
+    GGML_ASSERT(w_col->type == GGML_TYPE_VQ2_S);
+    GGML_ASSERT(h->type     == GGML_TYPE_F32);
+    GGML_ASSERT(op->type    == GGML_TYPE_F32);
+    GGML_ASSERT(ggml_is_contiguous(w_col));
+    GGML_ASSERT(ne00 % 64 == 0);
+
+    const int32_t n_strips = ne00 / 64;
+    const int32_t n_tok    = ne11 * ne12 * ne13;
+    const float   tau      = ggml_get_op_params_f32(op, 0);
+
+    ggml_metal_buffer_id bid_w   = ggml_metal_get_buffer_id(w_col);
+    ggml_metal_buffer_id bid_h   = ggml_metal_get_buffer_id(h);
+    ggml_metal_buffer_id bid_dst = ggml_metal_get_buffer_id(op);
+
+    ggml_metal_kargs_vedic_sparse_axpy args = {
+        /*.n_out    =*/ ne00,
+        /*.n_in     =*/ ne01,
+        /*.n_strips =*/ n_strips,
+        /*.ne11     =*/ ne11,
+        /*.ne12     =*/ ne12,
+        /*.ne13     =*/ ne13,
+        /*.nb11     =*/ nb11,
+        /*.nb12     =*/ nb12,
+        /*.nb13     =*/ nb13,
+        /*.nb1      =*/ nb1,
+        /*.nb2      =*/ nb2,
+        /*.nb3      =*/ nb3,
+        /*.tau      =*/ tau,
+    };
+
+    auto pipeline = ggml_metal_library_get_pipeline_vedic_sparse_axpy(lib, op);
+
+    ggml_metal_encoder_set_pipeline(enc, pipeline);
+    ggml_metal_encoder_set_bytes   (enc, &args, sizeof(args), 0);
+    ggml_metal_encoder_set_buffer  (enc, bid_w,   1);
+    ggml_metal_encoder_set_buffer  (enc, bid_h,   2);
+    ggml_metal_encoder_set_buffer  (enc, bid_dst, 3);
+
+    ggml_metal_encoder_dispatch_threadgroups(enc, n_strips * 2, n_tok, 1, 256, 1, 1);
 
     return 1;
 }

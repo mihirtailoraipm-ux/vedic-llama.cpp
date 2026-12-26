@@ -125,6 +125,7 @@ struct llama_context {
 
     void set_embeddings (bool value);
     void set_vedic_skip_ffn_mask(const bool * skip_ffn_mask, int32_t n_layer);
+    void set_vedic_skip_layer_masks(const bool * skip_attn_mask, const bool * skip_ffn_mask, int32_t n_layer);
     void set_embeddings_nextn(bool value, bool masked);
     void set_embeddings_layer_inp(uint32_t lid, bool enable);
     void set_embeddings_layer_inp_dev(bool value);
@@ -293,6 +294,7 @@ public:
 
     // returns the result of ggml_backend_sched_graph_compute_async execution
     ggml_status graph_compute(ggml_cgraph * gf, bool batched);
+    ggml_status graph_compute(ggml_backend_sched_t cur_sched, ggml_cgraph * gf, bool batched);
 
     // reserve a graph with a dummy ubatch of the specified size
     ggml_cgraph * graph_reserve(
@@ -307,7 +309,8 @@ private:
                         llm_graph_result * res,
                       const llama_ubatch & ubatch,
             const llama_memory_context_i * mctx,
-                          llm_graph_type   gtype) const;
+                          llm_graph_type   gtype,
+                    ggml_backend_sched_t   sched_override = nullptr) const;
 
     llm_graph_cb graph_get_cb() const;
 
@@ -493,6 +496,18 @@ private:
     llm_graph_result_ptr gf_res_reserve;
 
     llm_graph_result * gf_res_prev_active = nullptr;
+
+    // Multi-slot speculative graph & child-scheduler cache (Option 1B: zero graph rebuilds across draft/verify):
+    // Slot 0 = 1-token Vedic skipped-layer draft; Slots 1..7 = 1..7-token full-model verify/fallback.
+    // Declared AFTER `sched` so C++ destroys child schedulers before the parent scheduler.
+    struct vedic_gf_slot {
+        ggml_backend_sched_ptr sched;
+        llm_graph_result_ptr   res;
+        bool                   active = false;
+    };
+    std::array<vedic_gf_slot, 8> vedic_gf_slots;
+    ggml_backend_sched_t         sched_active         = nullptr;
+    bool                         vedic_self_spec_used = false;
 
     // host buffer for the model output (logits and embeddings)
     ggml_backend_buffer_ptr buf_output;

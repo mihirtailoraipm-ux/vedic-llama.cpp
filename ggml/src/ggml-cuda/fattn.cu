@@ -889,8 +889,10 @@ static void ggml_cuda_flash_attn_ext_vec(ggml_backend_cuda_context & ctx, ggml_t
 
     fattn_vec_case_t vec_case = ggml_cuda_get_fattn_vec_case(Q->ne[0], K->type, V->type);
     if (vec_case == nullptr) {
+        const bool is_vedic_kv = K->type == GGML_TYPE_KV_NQ4_H || K->type == GGML_TYPE_KV_NQ2_H ||
+                                 V->type == GGML_TYPE_KV_NQ4_H || V->type == GGML_TYPE_KV_NQ2_H;
         static bool warned = false;
-        if (!warned) {
+        if (!warned && !is_vedic_kv) {
             GGML_LOG_WARN("%s: no FlashAttention vector kernel compiled for K/V types %s-%s, converting K and V to f16 instead (slow). "
                 "Add \"%s-%s\" to GGML_CUDA_FA_QUANTS to compile it.\n",
                 __func__, ggml_type_name(K->type), ggml_type_name(V->type), ggml_type_name(K->type), ggml_type_name(V->type));
@@ -921,6 +923,8 @@ static bool ggml_cuda_fattn_kv_type_supported(const ggml_type type) {
         case GGML_TYPE_Q5_0:
         case GGML_TYPE_Q5_1:
         case GGML_TYPE_Q8_0:
+        case GGML_TYPE_KV_NQ4_H:
+        case GGML_TYPE_KV_NQ2_H:
         case GGML_TYPE_F8_E4M3:
             return true;
         default:

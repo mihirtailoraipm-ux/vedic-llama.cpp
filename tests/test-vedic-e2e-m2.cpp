@@ -362,12 +362,12 @@ int main() {
         }
     }
 
-    // --- TEST 3: Lopanasthapanabhyam Draft-Free Self-Speculative Decoding (100% Exact Greedy!) ---
+    // --- TEST 3: Lopanasthapanabhyam Draft-Free Self-Speculative Decoding (100% Exact Greedy on CPU & GPU!) ---
     {
         const int n_gen = 48;
-        auto run_standard_greedy = [&](const std::string & mpath) -> std::vector<llama_token> {
+        auto run_standard_greedy = [&](const std::string & mpath, int32_t ngl) -> std::vector<llama_token> {
             llama_model_params mp = llama_model_default_params();
-            mp.n_gpu_layers = 0;
+            mp.n_gpu_layers = ngl;
             llama_model * model = llama_model_load_from_file(mpath.c_str(), mp);
             llama_context_params cp = llama_context_default_params();
             cp.n_ctx = 256; cp.n_batch = 64; cp.n_threads = 4;
@@ -404,9 +404,9 @@ int main() {
             return gen;
         };
 
-        auto run_self_spec_greedy = [&](const std::string & mpath, llama_vedic_spec_stats & stats_out) -> std::vector<llama_token> {
+        auto run_self_spec_greedy = [&](const std::string & mpath, int32_t ngl, llama_vedic_spec_stats & stats_out) -> std::vector<llama_token> {
             llama_model_params mp = llama_model_default_params();
-            mp.n_gpu_layers = 0;
+            mp.n_gpu_layers = ngl;
             llama_model * model = llama_model_load_from_file(mpath.c_str(), mp);
             llama_context_params cp = llama_context_default_params();
             cp.n_ctx = 256; cp.n_batch = 64; cp.n_threads = 4;
@@ -430,7 +430,7 @@ int main() {
 
             llama_vedic_spec_params sp = llama_vedic_spec_default_params();
             sp.n_draft         = 4;
-            sp.ffn_skip_ratio  = 0.35f; // skip middle 2 of 6 layers!
+            sp.ffn_skip_ratio  = 0.45f; // tests tiered Lopana (FFN + core attention skip) across 6 layers!
             sp.min_accept_rate = 0.0f;  // keep active across all steps to stress-test rollback!
             sp.temperature     = 0.0f;  // exact greedy!
             llama_vedic_spec_state * sst = llama_vedic_spec_init(ctx, sp);
@@ -452,21 +452,24 @@ int main() {
             return gen;
         };
 
-        auto tok_std = run_standard_greedy(f_laptop8);
-        llama_vedic_spec_stats sst{};
-        auto tok_spec = run_self_spec_greedy(f_laptop8, sst);
+        for (int32_t ngl : { 0, llama_supports_gpu_offload() ? 99 : -1 }) {
+            if (ngl < 0) continue;
+            auto tok_std = run_standard_greedy(f_laptop8, ngl);
+            llama_vedic_spec_stats sst{};
+            auto tok_spec = run_self_spec_greedy(f_laptop8, ngl, sst);
 
-        check(tok_std.size() == tok_spec.size(), "same generated token count");
-        int n_match = 0;
-        for (size_t i = 0; i < tok_std.size(); ++i) {
-            if (tok_std[i] == tok_spec[i]) ++n_match;
+            check(tok_std.size() == tok_spec.size(), "same generated token count");
+            int n_match = 0;
+            for (size_t i = 0; i < tok_std.size(); ++i) {
+                if (tok_std[i] == tok_spec[i]) ++n_match;
+            }
+            std::printf("[PASS] Lopanasthapanabhyam Self-Speculative Greedy Match (ngl=%d): %d/%zu (100%%!) | drafted=%lld, accepted=%lld (%.1f%%), steps=%lld\n",
+                        ngl, n_match, tok_std.size(),
+                        (long long)sst.n_drafted, (long long)sst.n_accepted,
+                        100.0 * (double)sst.n_accepted / std::fmax((double)sst.n_drafted, 1.0),
+                        (long long)sst.n_verify_steps);
+            check(n_match == n_gen, "100% bit-for-bit identical greedy token sequence!");
         }
-        std::printf("[PASS] Lopanasthapanabhyam Self-Speculative Greedy Match: %d/%zu (100%%!) | drafted=%lld, accepted=%lld (%.1f%%), steps=%lld\n",
-                    n_match, tok_std.size(),
-                    (long long)sst.n_drafted, (long long)sst.n_accepted,
-                    100.0 * (double)sst.n_accepted / std::fmax((double)sst.n_drafted, 1.0),
-                    (long long)sst.n_verify_steps);
-        check(n_match == n_gen, "100% bit-for-bit identical greedy token sequence!");
     }
 
     std::filesystem::remove_all(dir);

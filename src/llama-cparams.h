@@ -68,6 +68,7 @@ struct llama_cparams {
     std::string kv_offload_dir; // K/V of the sparse attention layers in a mapped file in this dir, empty = off
 
     std::vector<bool> embeddings_layer_inp; // [n_layer()] extract input embeddings for layer
+    std::vector<bool> vedic_skip_attn;      // [n_layer()] skip Attention block during Lopanasthapanabhyam self-speculative drafting
     std::vector<bool> vedic_skip_ffn;       // [n_layer()] skip FFN block during Lopanasthapanabhyam self-speculative drafting
     bool embeddings_layer_inp_dev;  // write enabled layer inputs to a device buffer instead of host
     bool embeddings_layer_inp_attn; // extract the input of the layer's attention instead of the layer input

@@ -874,6 +874,12 @@ llama_model_loader::llama_model_loader(
             case GGML_TYPE_Q1_0:    ftype = LLAMA_FTYPE_MOSTLY_Q1_0;    break;
             case GGML_TYPE_Q2_0:    ftype = LLAMA_FTYPE_MOSTLY_Q2_0;    break;
             case GGML_TYPE_F8_E4M3: ftype = LLAMA_FTYPE_MOSTLY_F8_E4M3; break;
+#ifdef GGML_USE_VEDIC
+            case GGML_TYPE_VQ2_H:
+            case GGML_TYPE_VQ2_S:    ftype = LLAMA_FTYPE_MOSTLY_Q2_K;   break;
+            case GGML_TYPE_VQ3_H:    ftype = LLAMA_FTYPE_MOSTLY_Q3_K_M; break;
+            case GGML_TYPE_VTQ1_5_H: ftype = LLAMA_FTYPE_MOSTLY_TQ2_0;  break;
+#endif
             default:
                 {
                     LLAMA_LOG_WARN("%s: unknown type %s\n", __func__, ggml_type_name(type_max));

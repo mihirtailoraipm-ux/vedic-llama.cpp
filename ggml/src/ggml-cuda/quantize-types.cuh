@@ -212,6 +212,46 @@ struct ggml_cuda_type_traits<GGML_TYPE_IQ3_S> {
     static constexpr int bs = sizeof(block_iq3_s);
 };
 
+template<>
+struct ggml_cuda_type_traits<GGML_TYPE_KV_NQ4_H> {
+    static constexpr int qk = QK_KV_NQ4_H;
+    static constexpr int qr = QR_KV_NQ4_H;
+    static constexpr int qi = QI_KV_NQ4_H;
+    static constexpr int bs = sizeof(block_kv_nq4_h);
+};
+
+template<>
+struct ggml_cuda_type_traits<GGML_TYPE_KV_NQ2_H> {
+    static constexpr int qk = QK_KV_NQ2_H;
+    static constexpr int qr = QR_KV_NQ2_H;
+    static constexpr int qi = QI_KV_NQ2_H;
+    static constexpr int bs = sizeof(block_kv_nq2_h);
+};
+
+template<>
+struct ggml_cuda_type_traits<GGML_TYPE_VQ2_H> {
+    static constexpr int qk = QK_VEDIC;
+    static constexpr int qr = QR_VQ2_H;
+    static constexpr int qi = QI_VQ2_H;
+    static constexpr int bs = sizeof(block_vq2_h);
+};
+
+template<>
+struct ggml_cuda_type_traits<GGML_TYPE_VQ3_H> {
+    static constexpr int qk = QK_VEDIC;
+    static constexpr int qr = QR_VQ3_H;
+    static constexpr int qi = QI_VQ3_H;
+    static constexpr int bs = sizeof(block_vq3_h);
+};
+
+template<>
+struct ggml_cuda_type_traits<GGML_TYPE_VTQ1_5_H> {
+    static constexpr int qk = QK_VEDIC;
+    static constexpr int qr = QR_VTQ1_5_H;
+    static constexpr int qi = QI_VTQ1_5_H;
+    static constexpr int bs = sizeof(block_vtq1_5_h);
+};
+
 enum mmq_q8_1_ds_layout {
     MMQ_Q8_1_DS_LAYOUT_D4,
     MMQ_Q8_1_DS_LAYOUT_DS4,

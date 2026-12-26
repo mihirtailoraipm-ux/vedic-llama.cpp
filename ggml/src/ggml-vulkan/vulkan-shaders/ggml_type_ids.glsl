@@ -29,7 +29,13 @@
 #define GGML_TYPE_MXFP4   39u
 #define GGML_TYPE_NVFP4   40u
 #define GGML_TYPE_Q1_0    41u
-#define GGML_TYPE_Q2_0    42u
-#define GGML_TYPE_F8_E4M3 43u
+#define GGML_TYPE_Q2_0     42u
+#define GGML_TYPE_F8_E4M3  43u
+#define GGML_TYPE_KV_NQ4_H 144u
+#define GGML_TYPE_KV_NQ2_H 145u
+#define GGML_TYPE_VQ2_H    146u
+#define GGML_TYPE_VQ3_H    147u
+#define GGML_TYPE_VTQ1_5_H 148u
+#define GGML_TYPE_VQ2_S    149u
 
 #endif // !defined(GGML_TYPE_IDS_COMP)

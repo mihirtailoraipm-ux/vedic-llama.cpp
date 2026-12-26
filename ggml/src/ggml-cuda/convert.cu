@@ -540,6 +540,16 @@ to_bf16_cuda_t ggml_get_to_bf16_cuda(ggml_type type) {
             return dequantize_block_cont_cuda<QK_K, QR_TQ1_0, dequantize_tq1_0>;
         case GGML_TYPE_TQ2_0:
             return dequantize_block_cont_cuda<QK_K, QR_TQ2_0, dequantize_tq2_0>;
+        case GGML_TYPE_KV_NQ4_H:
+            return dequantize_block_cont_cuda<QK_KV_NQ4_H, 1, dequantize_kv_nq4_h>;
+        case GGML_TYPE_KV_NQ2_H:
+            return dequantize_block_cont_cuda<QK_KV_NQ2_H, 1, dequantize_kv_nq2_h>;
+        case GGML_TYPE_VQ2_H:
+            return dequantize_block_cont_cuda<QK_VEDIC, 1, dequantize_vq2_h>;
+        case GGML_TYPE_VQ3_H:
+            return dequantize_block_cont_cuda<QK_VEDIC, 1, dequantize_vq3_h>;
+        case GGML_TYPE_VTQ1_5_H:
+            return dequantize_block_cont_cuda<QK_VEDIC, 1, dequantize_vtq1_5_h>;
         case GGML_TYPE_Q4_0:
             return dequantize_row_q4_0_cuda;
         case GGML_TYPE_Q4_1:
@@ -603,6 +613,16 @@ to_fp16_cuda_t ggml_get_to_fp16_cuda(ggml_type type) {
             return dequantize_block_cont_cuda<QK_K, QR_TQ1_0, dequantize_tq1_0>;
         case GGML_TYPE_TQ2_0:
             return dequantize_block_cont_cuda<QK_K, QR_TQ2_0, dequantize_tq2_0>;
+        case GGML_TYPE_KV_NQ4_H:
+            return dequantize_block_cont_cuda<QK_KV_NQ4_H, 1, dequantize_kv_nq4_h>;
+        case GGML_TYPE_KV_NQ2_H:
+            return dequantize_block_cont_cuda<QK_KV_NQ2_H, 1, dequantize_kv_nq2_h>;
+        case GGML_TYPE_VQ2_H:
+            return dequantize_block_cont_cuda<QK_VEDIC, 1, dequantize_vq2_h>;
+        case GGML_TYPE_VQ3_H:
+            return dequantize_block_cont_cuda<QK_VEDIC, 1, dequantize_vq3_h>;
+        case GGML_TYPE_VTQ1_5_H:
+            return dequantize_block_cont_cuda<QK_VEDIC, 1, dequantize_vtq1_5_h>;
         case GGML_TYPE_Q4_0:
             return dequantize_row_q4_0_cuda;
         case GGML_TYPE_Q4_1:
@@ -669,6 +689,16 @@ to_fp32_cuda_t ggml_get_to_fp32_cuda(ggml_type type) {
             return dequantize_block_cont_cuda<QK_K, QR_TQ1_0, dequantize_tq1_0>;
         case GGML_TYPE_TQ2_0:
             return dequantize_block_cont_cuda<QK_K, QR_TQ2_0, dequantize_tq2_0>;
+        case GGML_TYPE_KV_NQ4_H:
+            return dequantize_block_cont_cuda<QK_KV_NQ4_H, 1, dequantize_kv_nq4_h>;
+        case GGML_TYPE_KV_NQ2_H:
+            return dequantize_block_cont_cuda<QK_KV_NQ2_H, 1, dequantize_kv_nq2_h>;
+        case GGML_TYPE_VQ2_H:
+            return dequantize_block_cont_cuda<QK_VEDIC, 1, dequantize_vq2_h>;
+        case GGML_TYPE_VQ3_H:
+            return dequantize_block_cont_cuda<QK_VEDIC, 1, dequantize_vq3_h>;
+        case GGML_TYPE_VTQ1_5_H:
+            return dequantize_block_cont_cuda<QK_VEDIC, 1, dequantize_vtq1_5_h>;
         case GGML_TYPE_Q4_0:
             return dequantize_row_q4_0_cuda;
         case GGML_TYPE_Q4_1:
@@ -741,6 +771,16 @@ to_fp16_nc_cuda_t ggml_get_to_fp16_nc_cuda(ggml_type type) {
             return dequantize_block_cuda<QK_K, QR_TQ1_0, dequantize_tq1_0>;
         case GGML_TYPE_TQ2_0:
             return dequantize_block_cuda<QK_K, QR_TQ2_0, dequantize_tq2_0>;
+        case GGML_TYPE_KV_NQ4_H:
+            return dequantize_block_cuda<QK_KV_NQ4_H, 1, dequantize_kv_nq4_h>;
+        case GGML_TYPE_KV_NQ2_H:
+            return dequantize_block_cuda<QK_KV_NQ2_H, 1, dequantize_kv_nq2_h>;
+        case GGML_TYPE_VQ2_H:
+            return dequantize_block_cuda<QK_VEDIC, 1, dequantize_vq2_h>;
+        case GGML_TYPE_VQ3_H:
+            return dequantize_block_cuda<QK_VEDIC, 1, dequantize_vq3_h>;
+        case GGML_TYPE_VTQ1_5_H:
+            return dequantize_block_cuda<QK_VEDIC, 1, dequantize_vtq1_5_h>;
         case GGML_TYPE_Q4_0:
             return dequantize_block_cuda<QK4_0, QR4_0, dequantize_q4_0>;
         case GGML_TYPE_Q4_1:
@@ -772,6 +812,16 @@ to_bf16_nc_cuda_t ggml_get_to_bf16_nc_cuda(ggml_type type) {
             return dequantize_block_cuda<QK_K, QR_TQ1_0, dequantize_tq1_0>;
         case GGML_TYPE_TQ2_0:
             return dequantize_block_cuda<QK_K, QR_TQ2_0, dequantize_tq2_0>;
+        case GGML_TYPE_KV_NQ4_H:
+            return dequantize_block_cuda<QK_KV_NQ4_H, 1, dequantize_kv_nq4_h>;
+        case GGML_TYPE_KV_NQ2_H:
+            return dequantize_block_cuda<QK_KV_NQ2_H, 1, dequantize_kv_nq2_h>;
+        case GGML_TYPE_VQ2_H:
+            return dequantize_block_cuda<QK_VEDIC, 1, dequantize_vq2_h>;
+        case GGML_TYPE_VQ3_H:
+            return dequantize_block_cuda<QK_VEDIC, 1, dequantize_vq3_h>;
+        case GGML_TYPE_VTQ1_5_H:
+            return dequantize_block_cuda<QK_VEDIC, 1, dequantize_vtq1_5_h>;
         case GGML_TYPE_Q4_0:
             return dequantize_block_cuda<QK4_0, QR4_0, dequantize_q4_0>;
         case GGML_TYPE_Q4_1:
@@ -803,6 +853,16 @@ to_fp32_nc_cuda_t ggml_get_to_fp32_nc_cuda(ggml_type type) {
             return dequantize_block_cuda<QK_K, QR_TQ1_0, dequantize_tq1_0>;
         case GGML_TYPE_TQ2_0:
             return dequantize_block_cuda<QK_K, QR_TQ2_0, dequantize_tq2_0>;
+        case GGML_TYPE_KV_NQ4_H:
+            return dequantize_block_cuda<QK_KV_NQ4_H, 1, dequantize_kv_nq4_h>;
+        case GGML_TYPE_KV_NQ2_H:
+            return dequantize_block_cuda<QK_KV_NQ2_H, 1, dequantize_kv_nq2_h>;
+        case GGML_TYPE_VQ2_H:
+            return dequantize_block_cuda<QK_VEDIC, 1, dequantize_vq2_h>;
+        case GGML_TYPE_VQ3_H:
+            return dequantize_block_cuda<QK_VEDIC, 1, dequantize_vq3_h>;
+        case GGML_TYPE_VTQ1_5_H:
+            return dequantize_block_cuda<QK_VEDIC, 1, dequantize_vtq1_5_h>;
         case GGML_TYPE_Q4_0:
             return dequantize_block_cuda<QK4_0, QR4_0, dequantize_q4_0>;
         case GGML_TYPE_Q4_1:

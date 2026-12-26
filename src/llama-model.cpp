@@ -2234,6 +2234,7 @@ bool llama_model_base::load_tensors(llama_model_loader & ml) {
     }
 
     load_tensors_hadamard();
+    load_tensors_vedic_kv_scales();
 
     return true;
 }
@@ -2243,6 +2244,7 @@ void llama_model_base::load_hparams_hadamard(llama_model_loader & ml) {
     // Load vedic-llama.cpp Hadamard metadata (ADR-005)
     ml.get_key(LLM_KV_VEDIC_FORMAT_VERSION,            hparams.vedic.format_version,   false);
     ml.get_key(LLM_KV_VEDIC_HADAMARD_ENABLED,          hparams.vedic.hadamard_enabled, false);
+    ml.get_key(LLM_KV_VEDIC_HADAMARD_POSTNORM,         hparams.vedic.postnorm_enabled, false);
     ml.get_key(LLM_KV_VEDIC_HADAMARD_BLOCK_SIZE,       hparams.vedic.block_size,       false);
     {
         const int64_t kid = gguf_find_key(ml.metadata, "vedic.hadamard.seed");
@@ -2440,6 +2442,65 @@ void llama_model_base::load_hparams_hadamard(llama_model_loader & ml) {
 
 // make one Hadamard matrix per block size and one sign vector per width (the GGUF does not contain them)
 // each tensor goes on the buffer type of its weights (never a CPU extra type), and each transform goes in hdmd.rot or hdmd.inv
+void llama_model_base::load_tensors_vedic_kv_scales() {
+#ifdef GGML_USE_VEDIC
+    const uint32_t n_layer = hparams.n_layer();
+    if (layers.size() < n_layer) {
+        return;
+    }
+
+    auto read_bias_f32 = [](const ggml_tensor * t, std::vector<float> & out) -> bool {
+        if (!t || !t->buffer || ggml_n_dims(t) != 1) {
+            return false;
+        }
+        const int64_t n = ggml_nelements(t);
+        if (n <= 0) {
+            return false;
+        }
+        out.resize((size_t)n);
+        if (t->type == GGML_TYPE_F32) {
+            ggml_backend_tensor_get(t, out.data(), 0, (size_t)n * sizeof(float));
+            return true;
+        }
+        if (t->type == GGML_TYPE_F16) {
+            std::vector<ggml_fp16_t> tmp((size_t)n);
+            ggml_backend_tensor_get(t, tmp.data(), 0, (size_t)n * sizeof(ggml_fp16_t));
+            for (int64_t i = 0; i < n; ++i) out[(size_t)i] = ggml_fp16_to_fp32(tmp[(size_t)i]);
+            return true;
+        }
+        return false;
+    };
+
+    float    max_bk  = 0.0f;
+    float    max_bv  = 0.0f;
+    uint32_t max_gqa = 1;
+    std::vector<float> tmp;
+
+    for (uint32_t il = 0; il < n_layer; ++il) {
+        const auto & layer = layers[il];
+        const uint32_t n_head_q = hparams.n_head(il);
+        const uint32_t n_head_k = hparams.n_head_kv(il);
+        const uint32_t d_head_k = hparams.n_embd_head_k(il);
+        const uint32_t d_head_v = hparams.n_embd_head_v(il);
+        if (n_head_k == 0 || n_head_q == 0 || (n_head_q % n_head_k) != 0) {
+            continue;
+        }
+        max_gqa = std::max<uint32_t>(max_gqa, n_head_q / n_head_k);
+
+        if (layer.wk_b && d_head_k > 0 && read_bias_f32(layer.wk_b, tmp) && tmp.size() == (size_t)d_head_k * n_head_k) {
+            for (float v : tmp) max_bk = std::max(max_bk, std::fabs(v));
+        }
+        if (layer.wv_b && d_head_v > 0 && read_bias_f32(layer.wv_b, tmp) && tmp.size() == (size_t)d_head_v * n_head_k) {
+            for (float v : tmp) max_bv = std::max(max_bv, std::fabs(v));
+        }
+    }
+
+    hparams.vedic.max_attn_k_bias = max_bk;
+    hparams.vedic.max_attn_v_bias = max_bv;
+    hparams.vedic.max_gqa_ratio   = max_gqa;
+#endif
+}
+
 void llama_model_base::load_tensors_hadamard() {
     if (hdmd.weight_blocks.empty() && hdmd.inverse_blocks.empty()) {
         return;

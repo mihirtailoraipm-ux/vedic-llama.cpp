@@ -2588,6 +2588,61 @@ common_params_context common_params_parser_init(common_params & params, llama_ex
             else throw std::invalid_argument("invalid --vedic-sfu mode: " + value);
         }
     ));
+    struct vedic_spec_arg_helper {
+        static void enable(common_params & params) {
+            params.vedic_self_spec = true;
+            auto & types = params.speculative.types;
+            types.erase(std::remove(types.begin(), types.end(), COMMON_SPECULATIVE_TYPE_NONE), types.end());
+            if (std::find(types.begin(), types.end(), COMMON_SPECULATIVE_TYPE_VEDIC_SELF) == types.end()) {
+                types.insert(types.begin(), COMMON_SPECULATIVE_TYPE_VEDIC_SELF);
+            }
+        }
+    };
+    add_opt(common_arg(
+        {"--vedic-self-spec"},
+        "enable Lopanasthapanabhyam draft-free self-speculative decoding (zero extra draft model weights; exact lossless verify)",
+        [](common_params & params) {
+            vedic_spec_arg_helper::enable(params);
+        }
+    ));
+    add_opt(common_arg(
+        {"--vedic-self-spec-k"}, "N",
+        "max draft tokens per Lopanasthapanabhyam self-speculative step (default: 4)",
+        [](common_params & params, int value) {
+            if (value < 1 || value > 16) {
+                throw std::invalid_argument("--vedic-self-spec-k must be in [1, 16]");
+            }
+            vedic_spec_arg_helper::enable(params);
+            params.vedic_self_spec_k   = value;
+            params.speculative.vedic_k = value;
+        }
+    ));
+    add_opt(common_arg(
+        {"--vedic-self-spec-skip"}, "RATIO",
+        "fraction of middle layers skipped during Lopanasthapanabhyam drafting in [0.1, 0.75] (default: 0.45)",
+        [](common_params & params, const std::string & value) {
+            const float r = std::stof(value);
+            if (r < 0.0f || r > 0.75f) {
+                throw std::invalid_argument("--vedic-self-spec-skip must be in [0.0, 0.75]");
+            }
+            vedic_spec_arg_helper::enable(params);
+            params.vedic_self_spec_skip   = r;
+            params.speculative.vedic_skip = r;
+        }
+    ));
+    add_opt(common_arg(
+        {"--vedic-self-spec-min-acc"}, "RATE",
+        "adaptive EMA acceptance floor before auto-throttling self-speculative drafting (default: 0.45; 0 = never throttle)",
+        [](common_params & params, const std::string & value) {
+            const float r = std::stof(value);
+            if (r < 0.0f || r > 1.0f) {
+                throw std::invalid_argument("--vedic-self-spec-min-acc must be in [0.0, 1.0]");
+            }
+            vedic_spec_arg_helper::enable(params);
+            params.vedic_self_spec_min_acc   = r;
+            params.speculative.vedic_min_acc = r;
+        }
+    ));
 #endif
     add_opt(common_arg(
         {"-ctk", "--cache-type-k"}, "TYPE",

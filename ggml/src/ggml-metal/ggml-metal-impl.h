@@ -118,11 +118,14 @@
 #define N_R0_TQ1_0 4
 #define N_SG_TQ1_0 2
 
-#define N_R0_VQ2_H 4
+#define N_R0_VQ2_H 2
 #define N_SG_VQ2_H 2
 
 #define N_R0_VQ3_H 2
 #define N_SG_VQ3_H 2
+
+#define N_R0_VTQ1_5_H 2
+#define N_SG_VTQ1_5_H 2
 
 #define N_R0_KV_NQ4_H 4
 #define N_SG_KV_NQ4_H 2
@@ -1527,5 +1530,21 @@ typedef struct {
     int32_t  inverse;
     uint64_t seed;
 } ggml_metal_kargs_vedic_fwht;
+
+typedef struct {
+    int32_t  n_out;
+    int32_t  n_in;
+    int32_t  n_strips;
+    int32_t  ne11;
+    int32_t  ne12;
+    int32_t  ne13;
+    uint64_t nb11;
+    uint64_t nb12;
+    uint64_t nb13;
+    uint64_t nb1;
+    uint64_t nb2;
+    uint64_t nb3;
+    float    tau;
+} ggml_metal_kargs_vedic_sparse_axpy;
 
 #endif // GGML_METAL_IMPL

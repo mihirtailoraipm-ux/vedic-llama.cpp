@@ -339,8 +339,8 @@ int main() {
         }
         auto t2 = std::chrono::steady_clock::now();
         for (int it = 0; it < iters; ++it) {
-            for (int64_t r = 0; r < N; ++r) {
-                ggml_vec_dot_vq2_h_vedic_lut((int)K, &y_ref2[(size_t)r], 0, &W_vq2[(size_t)(r * (K / QK_VEDIC))], 0, x_q8k.data(), 0, 1);
+            for (int64_t r = 0; r < N; r += 4) {
+                ggml_vedic_gemv_4rows(GGML_TYPE_VQ2_H, (int)K, &y_ref2[(size_t)r], &W_vq2[(size_t)(r * (K / QK_VEDIC))], (size_t)((K / QK_VEDIC) * sizeof(block_vq2_h)), x_q8k.data());
             }
         }
         auto t3 = std::chrono::steady_clock::now();
@@ -348,7 +348,7 @@ int main() {
         double ms_q4k = std::chrono::duration<double, std::milli>(t1 - t0).count() / iters;
         double ms_q2k = std::chrono::duration<double, std::milli>(t2 - t1).count() / iters;
         double ms_vq2 = std::chrono::duration<double, std::milli>(t3 - t2).count() / iters;
-        std::printf("[BENCH] Single-Core GEMV (2048x4096): Stock Q4_K (4.50b) = %.3f ms | Stock Q2_K (2.625b) = %.3f ms | Vedic VQ2_H (2.625b) = %.3f ms (%.2fx vs Q2_K)\n",
+        std::printf("[BENCH] Single-Core GEMV (2048x4096): Stock Q4_K (4.50b) = %.3f ms | Stock Q2_K (2.625b) = %.3f ms | Vedic VQ2_H 4-row (2.625b) = %.3f ms (%.2fx vs Q2_K)\n",
                     ms_q4k, ms_q2k, ms_vq2, ms_q2k / std::fmax(ms_vq2, 1e-9));
     }
 
@@ -406,6 +406,29 @@ int main() {
                     sparsity_pct, max_sp_diff, us_dense, us_sp, us_dense / std::fmax(us_sp, 1e-6), sparsity_pct);
         check(max_sp_diff < 1e-4f, "Sparse AXPY exact match vs dequantized zero-masked ref");
         check(std::fabs(sparsity_pct - 40.0) < 2.0, "Empirical sparsity hits 40% +- 2%");
+    }
+
+    // 11. Yavadunam Non-Zeroing Super-Scale Protection under 100x Super-Weight Spike
+    {
+        std::mt19937 rng(271828);
+        std::normal_distribution<float> nd(0.0f, 0.15f);
+        std::vector<float> x_sw(QK_VEDIC);
+        for (int i = 0; i < QK_VEDIC; ++i) x_sw[(size_t)i] = nd(rng);
+        x_sw[5] = 45.0f; // extreme LLM super-weight in sub-block 0
+
+        block_vq2_h bq2;
+        quantize_row_vq2_h_ref(x_sw.data(), &bq2, QK_VEDIC);
+        std::vector<float> y_sw(QK_VEDIC);
+        dequantize_row_vq2_h(&bq2, y_sw.data(), QK_VEDIC);
+
+        int nonzero_sbs = 0;
+        for (int sb = 0; sb < 16; ++sb) {
+            if ((bq2.scales[sb] & 0x0Fu) >= 1) nonzero_sbs++;
+        }
+        std::printf("[PASS] Yavadunam Super-Weight Guard (x[5]=45.0): y[5]=%.2f, active_subblocks=%d/16\n",
+                    y_sw[5], nonzero_sbs);
+        check(y_sw[5] > 35.0f, "Super-weight magnitude preserved without catastrophic clipping");
+        check(nonzero_sbs == 16, "Zero neighbor sub-block starvation (all 16 sub-blocks retain sc >= 1)");
     }
 
     std::printf("ALL vedic-quants TESTS PASSED!\n");

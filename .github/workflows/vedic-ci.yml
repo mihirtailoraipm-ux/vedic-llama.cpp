@@ -1,15 +1,16 @@
-name: Vedic-llama.cpp 3-OS CI & RTL Gate
+name: Vedic-llama.cpp Universal OS, Multi-GPU & RTL CI
 
 on:
   push:
     branches: [ "vedic/main", "main" ]
+    tags: [ "vedic-v*" ]
   pull_request:
     branches: [ "vedic/main", "main" ]
   workflow_dispatch:
 
 concurrency:
   group: vedic-ci-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/vedic-v') }}
 
 jobs:
   build-and-test:
@@ -19,15 +20,15 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - name: Ubuntu x86-64 (AVX2 + FMA)
+          - name: Ubuntu x86-64 (AVX2 + FMA + Server)
             os: ubuntu-latest
-            cmake_args: "-DGGML_VEDIC=ON -DGGML_AVX2=ON -DGGML_FMA=ON -DGGML_NATIVE=OFF -DLLAMA_BUILD_TESTS=ON -DLLAMA_BUILD_TOOLS=ON"
-          - name: macOS ARM64 (Apple Silicon NEON + Metal)
+            cmake_args: "-DGGML_VEDIC=ON -DGGML_AVX2=ON -DGGML_FMA=ON -DGGML_NATIVE=OFF -DLLAMA_BUILD_TESTS=ON -DLLAMA_BUILD_TOOLS=ON -DLLAMA_BUILD_SERVER=ON -DLLAMA_OPENSSL=OFF"
+          - name: macOS ARM64 (Apple Silicon NEON + Metal + Server)
             os: macos-14
-            cmake_args: "-DGGML_VEDIC=ON -DGGML_METAL=ON -DLLAMA_BUILD_TESTS=ON -DLLAMA_BUILD_TOOLS=ON"
-          - name: Windows x86-64 (MSVC)
+            cmake_args: "-DGGML_VEDIC=ON -DGGML_METAL=ON -DLLAMA_BUILD_TESTS=ON -DLLAMA_BUILD_TOOLS=ON -DLLAMA_BUILD_SERVER=ON -DLLAMA_OPENSSL=OFF"
+          - name: Windows x86-64 (MSVC + Server)
             os: windows-latest
-            cmake_args: "-DGGML_VEDIC=ON -DLLAMA_BUILD_TESTS=ON -DLLAMA_BUILD_TOOLS=ON"
+            cmake_args: "-DGGML_VEDIC=ON -DLLAMA_BUILD_TESTS=ON -DLLAMA_BUILD_TOOLS=ON -DLLAMA_BUILD_SERVER=ON -DLLAMA_OPENSSL=OFF"
 
     steps:
       - name: Checkout repository
@@ -38,7 +39,7 @@ jobs:
         run: |
           cmake -B build -DCMAKE_BUILD_TYPE=Release ${{ matrix.cmake_args }}
 
-      - name: Build Vedic & Core Targets
+      - name: Build Vedic Core, CLI, Server & Verification Targets
         shell: bash
         run: |
           cmake --build build --config Release --parallel --target \
@@ -53,30 +54,87 @@ jobs:
             test-quantize-fns \
             test-gguf \
             llama-quantize \
+            llama-imatrix \
             llama-vedic-calibrate \
             llama-perplexity \
-            llama-bench
+            llama-bench \
+            llama-completion \
+            llama-server
 
-      - name: Run Vedic + Upstream CTest Gate
+      - name: Run Vedic + Upstream CTest Gate (10 Suites)
         shell: bash
         run: |
           ctest --test-dir build -C Release --output-on-failure -R "^(test-vedic-|test-quantize-fns$|test-gguf$)"
 
-      - name: Run SystemVerilog RTL Bit-Equivalence Suite
+      - name: Run SystemVerilog RTL Bit-Equivalence Suite (26,745 Vectors)
         shell: bash
         run: |
           python3 tests/test-rtl-equivalence.py
 
-      - name: Verify Vedic CLI Flags
+      - name: Verify Vedic CLI & Server Flags
         shell: bash
         run: |
           if [ -x build/bin/llama-quantize ]; then
-            ./build/bin/llama-quantize --help | grep -E "vedic-rotate|vedic-preset|vedic-sparse"
-            ./build/bin/llama-perplexity --help | grep -E "abft|vedic-mac|vedic-rope|vedic-sfu"
+            BIN_DIR="build/bin"
+            EXE=""
           else
-            ./build/bin/Release/llama-quantize.exe --help | grep -E "vedic-rotate|vedic-preset|vedic-sparse"
-            ./build/bin/Release/llama-perplexity.exe --help | grep -E "abft|vedic-mac|vedic-rope|vedic-sfu"
+            BIN_DIR="build/bin/Release"
+            EXE=".exe"
           fi
+          "${BIN_DIR}/llama-quantize${EXE}" --help | grep -E "vedic-rotate|vedic-rotate-postnorm|vedic-preset|vedic-sparse"
+          "${BIN_DIR}/llama-completion${EXE}" --help | grep -E "vedic-self-spec"
+          "${BIN_DIR}/llama-server${EXE}" --help | grep -E "vedic-self-spec"
+          "${BIN_DIR}/llama-perplexity${EXE}" --help | grep -E "abft|vedic-mac|vedic-rope|vedic-sfu"
+
+  vulkan-lavapipe-gate:
+    name: Universal Vulkan GPU Gate (SPIR-V + Live Mesa Lavapipe)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Vulkan SDK, glslc & Mesa Lavapipe Software GPU
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libvulkan-dev glslc vulkan-tools mesa-vulkan-drivers
+
+      - name: Configure & Build Universal Vulkan Backend
+        run: |
+          cmake -B build-vk -DCMAKE_BUILD_TYPE=Release \
+            -DGGML_VEDIC=ON -DGGML_VULKAN=ON -DGGML_NATIVE=OFF \
+            -DLLAMA_BUILD_TESTS=ON -DLLAMA_BUILD_TOOLS=ON -DLLAMA_BUILD_SERVER=ON -DLLAMA_OPENSSL=OFF
+          cmake --build build-vk --parallel --target \
+            ggml-vulkan llama-quantize llama-completion llama-server \
+            test-vedic-math test-vedic-quants test-vedic-ggml-op test-vedic-e2e-m1 test-vedic-e2e-m2
+
+      - name: Execute Live Vulkan GPU Parity Tests on Mesa Lavapipe
+        run: |
+          LVP_ICD="$(ls /usr/share/vulkan/icd.d/lvp_icd*.json | head -n 1)"
+          echo "Using Mesa Lavapipe ICD: ${LVP_ICD}"
+          VK_ICD_FILENAMES="${LVP_ICD}" vulkaninfo --summary
+          VK_ICD_FILENAMES="${LVP_ICD}" ctest --test-dir build-vk --output-on-failure \
+            -R "^test-vedic-(math|quants|ggml-op|e2e-m1|e2e-m2)$"
+
+  cuda-nvcc-compile-gate:
+    name: NVIDIA CUDA / Shared ROCm-HIP GPU Compile Gate (nvcc sm_75 + sm_86)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install NVIDIA CUDA Toolkit (nvcc + cublas)
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq nvidia-cuda-toolkit
+
+      - name: Configure & Compile ggml-cuda Vedic Kernels (Turing + Ampere)
+        run: |
+          cmake -B build-cuda -DCMAKE_BUILD_TYPE=Release \
+            -DGGML_VEDIC=ON -DGGML_CUDA=ON -DCMAKE_CUDA_COMPILER=/usr/bin/nvcc \
+            -DCMAKE_CUDA_ARCHITECTURES="75;86" -DGGML_NATIVE=OFF \
+            -DLLAMA_BUILD_TESTS=ON -DLLAMA_BUILD_TOOLS=ON -DLLAMA_BUILD_SERVER=ON -DLLAMA_OPENSSL=OFF
+          cmake --build build-cuda --parallel --target \
+            ggml-cuda llama-quantize llama-completion llama-server test-vedic-ggml-op
 
   asan-ubsan-gate:
     name: Ubuntu ASan + UBSan Memory-Safety Gate
@@ -129,3 +187,70 @@ jobs:
           yosys -q -p "read_verilog -sv tools/vedic-rtl-gen/vedic_nikhilam3_mac.sv; synth -top vedic_nikhilam3_bf16_mul; stat"
           yosys -q -p "read_verilog -sv tools/vedic-rtl-gen/vedic_duplex_squarer.sv; chparam -set WIDTH 8 vedic_duplex_squarer; synth -top vedic_duplex_squarer; stat"
           yosys -q -p "read_verilog -sv tools/vedic-rtl-gen/vedic_bijanka_checker.sv; synth -top vedic_bijanka_checker; stat"
+
+  package-release:
+    name: Package Release (${{ matrix.pkg }})
+    if: startsWith(github.ref, 'refs/tags/vedic-v')
+    needs: [ build-and-test, vulkan-lavapipe-gate, cuda-nvcc-compile-gate, asan-ubsan-gate, rtl-verilator-yosys ]
+    runs-on: ${{ matrix.os }}
+    permissions:
+      contents: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - pkg: macos-arm64-metal
+            os: macos-14
+            cmake_args: "-DGGML_VEDIC=ON -DGGML_METAL=ON -DLLAMA_BUILD_TOOLS=ON -DLLAMA_BUILD_SERVER=ON -DLLAMA_OPENSSL=OFF"
+          - pkg: linux-x64-vulkan-avx2
+            os: ubuntu-latest
+            install_vulkan: true
+            cmake_args: "-DGGML_VEDIC=ON -DGGML_VULKAN=ON -DGGML_AVX2=ON -DGGML_FMA=ON -DGGML_NATIVE=OFF -DLLAMA_BUILD_TOOLS=ON -DLLAMA_BUILD_SERVER=ON -DLLAMA_OPENSSL=OFF"
+          - pkg: windows-x64-avx2
+            os: windows-latest
+            cmake_args: "-DGGML_VEDIC=ON -DGGML_AVX2=ON -DGGML_FMA=ON -DGGML_NATIVE=OFF -DLLAMA_BUILD_TOOLS=ON -DLLAMA_BUILD_SERVER=ON -DLLAMA_OPENSSL=OFF"
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Linux Vulkan headers & glslc
+        if: matrix.install_vulkan == true
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libvulkan-dev glslc
+
+      - name: Build Release Binaries
+        shell: bash
+        run: |
+          cmake -B build-rel -DCMAKE_BUILD_TYPE=Release ${{ matrix.cmake_args }}
+          cmake --build build-rel --config Release --parallel --target \
+            llama-quantize llama-imatrix llama-vedic-calibrate llama-perplexity llama-bench llama-completion llama-server
+
+      - name: Package Archive & SHA-256
+        shell: bash
+        run: |
+          TAG_VER="${GITHUB_REF_NAME#vedic-}"
+          DIR_NAME="vedic-llama-${TAG_VER}-${{ matrix.pkg }}"
+          mkdir -p "dist/${DIR_NAME}"
+          if [ -d build-rel/bin/Release ]; then
+            cp build-rel/bin/Release/*.exe build-rel/bin/Release/*.dll "dist/${DIR_NAME}/" 2>/dev/null || true
+          else
+            cp build-rel/bin/llama-* build-rel/bin/lib* "dist/${DIR_NAME}/" 2>/dev/null || true
+          fi
+          cp VEDIC_README.md docs/vedic-math-guide.md docs/vedic-launch-guide.md "dist/${DIR_NAME}/"
+          cp -R tools/vedic-rtl-gen "dist/${DIR_NAME}/"
+          ARCHIVE="dist/${DIR_NAME}.tar.gz"
+          tar -czf "${ARCHIVE}" -C dist "${DIR_NAME}"
+          if command -v sha256sum >/dev/null 2>&1; then
+            sha256sum "${ARCHIVE}" > "${ARCHIVE}.sha256"
+          else
+            shasum -a 256 "${ARCHIVE}" > "${ARCHIVE}.sha256"
+          fi
+
+      - name: Upload Release Assets
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist/*.tar.gz
+            dist/*.tar.gz.sha256

@@ -715,6 +715,69 @@ void load_a_to_shmem(const uint pos_a, const uint row, const uint col, const uin
 
         const uint k_pair = row * mm_load_vec_a() / 2;
         store_a(col, k_pair, FLOAT_TYPEV2(v.xy));
+    } else if (MmTypeA == GGML_TYPE_KV_NQ4_H) {
+        const uint idx   = pos_a + col * p.stride_a / mm_load_vec_a() + row;
+        const uint ib    = idx / 32u;
+        const uint w_idx = idx & 31u;
+        const uint w     = uint(a_kv_nq4_h_p16.data[ib].qs[w_idx]);
+        const vec4 v     = float(a_kv_nq4_h_p16.data[ib].base)
+                         + float(a_kv_nq4_h_p16.data[ib].d) * (vec4(w & 0xFu, (w >> 4u) & 0xFu, (w >> 8u) & 0xFu, (w >> 12u) & 0xFu) - 8.0f);
+        const uint k_pair = row * mm_load_vec_a() / 2u;
+        store_a(col, k_pair,      FLOAT_TYPEV2(v.xy));
+        store_a(col, k_pair + 1u, FLOAT_TYPEV2(v.zw));
+    } else if (MmTypeA == GGML_TYPE_KV_NQ2_H) {
+        const uint idx   = pos_a + col * p.stride_a / mm_load_vec_a() + row;
+        const uint ib    = idx / 32u;
+        const uint b_idx = idx & 31u;
+        const uint b     = uint(a_kv_nq2_h.data[ib].qs[b_idx]);
+        const vec4 v     = float(a_kv_nq2_h.data[ib].base)
+                         + float(a_kv_nq2_h.data[ib].d) * (2.0f * vec4(b & 3u, (b >> 2u) & 3u, (b >> 4u) & 3u, (b >> 6u) & 3u) - 3.0f);
+        const uint k_pair = row * mm_load_vec_a() / 2u;
+        store_a(col, k_pair,      FLOAT_TYPEV2(v.xy));
+        store_a(col, k_pair + 1u, FLOAT_TYPEV2(v.zw));
+    } else if (MmTypeA == GGML_TYPE_VQ2_H) {
+        const uint idx      = pos_a + col * p.stride_a / mm_load_vec_a() + row;
+        const uint ib       = idx / 64u;
+        const uint e        = (idx & 63u) * 4u;
+        const uint sb       = e >> 4u;
+        const uint sh       = (sb & 3u) * 2u;
+        const uint word_idx = ((sb >> 2u) << 2u) | ((e & 15u) >> 2u);
+        const uint sc_byte  = uint(a_vq2_h.data[ib].scales[sb]);
+        const float dl      = float(a_vq2_h.data[ib].d)    * float(sc_byte & 0xFu);
+        const float ml      = float(a_vq2_h.data[ib].dmin) * float(sc_byte >> 4u);
+        const vec4 q        = vec4(unpack8((a_vq2_h_p32.data[ib].qs[word_idx] >> sh) & 0x03030303u));
+        const vec4 v        = dl * q - ml;
+        const uint k_pair   = row * mm_load_vec_a() / 2u;
+        store_a(col, k_pair,      FLOAT_TYPEV2(v.xy));
+        store_a(col, k_pair + 1u, FLOAT_TYPEV2(v.zw));
+    } else if (MmTypeA == GGML_TYPE_VQ3_H) {
+        const uint idx     = pos_a + col * p.stride_a / mm_load_vec_a() + row;
+        const uint ib      = idx / 64u;
+        const uint e       = (idx & 63u) * 4u;
+        const uint sb      = e >> 4u;
+        const uint sh      = (sb & 3u) * 2u;
+        const uint bit     = sb & 7u;
+        const uint lo_w    = ((sb >> 2u) << 2u) | ((e & 15u) >> 2u);
+        const uint hi_w    = ((sb >> 3u) << 2u) | ((e & 15u) >> 2u);
+        const uint sc_byte = uint(a_vq3_h.data[ib].scales[sb]);
+        const float dl     = float(a_vq3_h.data[ib].d)    * float(sc_byte & 0xFu);
+        const float ml     = float(a_vq3_h.data[ib].dmin) * float(sc_byte >> 4u);
+        const uint ql4     = (a_vq3_h_p32.data[ib].qs_lo[lo_w] >> sh) & 0x03030303u;
+        const uint qh4     = ((a_vq3_h_p32.data[ib].qs_hi[hi_w] >> bit) & 0x01010101u) << 2u;
+        const vec4 v       = dl * vec4(unpack8(ql4 | qh4)) - ml;
+        const uint k_pair  = row * mm_load_vec_a() / 2u;
+        store_a(col, k_pair,      FLOAT_TYPEV2(v.xy));
+        store_a(col, k_pair + 1u, FLOAT_TYPEV2(v.zw));
+    } else if (MmTypeA == GGML_TYPE_VTQ1_5_H) {
+        const uint idx = pos_a + col * p.stride_a / mm_load_vec_a() + row;
+        const uint ib  = idx / 128u;
+        const uint e   = (idx & 127u) * 2u;
+        const float d  = a_vtq1_5_h.data[ib].d;
+        const vec2 v   = d * vec2(
+            vtq1_5_h_trit(uint(a_vtq1_5_h.data[ib].qs[e / 5u]),        e % 5u),
+            vtq1_5_h_trit(uint(a_vtq1_5_h.data[ib].qs[(e + 1u) / 5u]), (e + 1u) % 5u));
+        const uint k_pair = row * mm_load_vec_a() / 2u;
+        store_a(col, k_pair, FLOAT_TYPEV2(v.xy));
     }
 #endif
 }

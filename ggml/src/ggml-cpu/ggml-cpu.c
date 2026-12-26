@@ -445,18 +445,26 @@ static const struct ggml_type_traits_cpu type_traits_cpu[GGML_TYPE_COUNT] = {
         .from_float               = quantize_row_vq2_h,
         .vec_dot                  = ggml_vec_dot_vq2_h_vedic_lut,
         .vec_dot_type             = GGML_TYPE_Q8_K,
+#if defined (__ARM_FEATURE_MATMUL_INT8)
+        .nrows                    = 2,
+#else
         .nrows                    = 1,
+#endif
     },
     [GGML_TYPE_VQ3_H] = {
         .from_float               = quantize_row_vq3_h,
         .vec_dot                  = ggml_vec_dot_vq3_h_vedic_lut,
         .vec_dot_type             = GGML_TYPE_Q8_K,
+#if defined (__ARM_FEATURE_MATMUL_INT8)
+        .nrows                    = 2,
+#else
         .nrows                    = 1,
+#endif
     },
     [GGML_TYPE_VTQ1_5_H] = {
         .from_float               = quantize_row_vtq1_5_h,
-        .vec_dot                  = ggml_vec_dot_vtq1_5_h_f32,
-        .vec_dot_type             = GGML_TYPE_F32,
+        .vec_dot                  = ggml_vec_dot_vtq1_5_h_q8_K,
+        .vec_dot_type             = GGML_TYPE_Q8_K,
         .nrows                    = 1,
     },
     [GGML_TYPE_VQ2_S] = {
@@ -1299,7 +1307,47 @@ static void ggml_compute_forward_mul_mat_one_chunk(
 
     for (int64_t iir1 = ir1_start; iir1 < ir1_end; iir1 += blck_1) {
         for (int64_t iir0 = ir0_start; iir0 < ir0_end_split; iir0 += blck_0_split) {
-            for (int64_t ir1 = iir1; ir1 < iir1 + blck_1 && ir1 < ir1_end; ir1 += num_rows_per_vec_dot) {
+            const int64_t ir1_lim = MIN(iir1 + blck_1, ir1_end);
+            int64_t ir1 = iir1;
+#ifdef GGML_USE_VEDIC
+            if (num_rows_per_vec_dot == 1 && dst->type == GGML_TYPE_F32 &&
+                (type == GGML_TYPE_VQ2_H || type == GGML_TYPE_VQ3_H)) {
+                const int64_t ir0_lim = MIN(iir0 + blck_0_split, ir0_end_split);
+                for (; ir1 + 4 <= ir1_lim; ir1 += 4) {
+                    const int64_t i13 = (ir1 / (ne12 * ne1));
+                    const int64_t i12 = (ir1 - i13 * ne12 * ne1) / ne1;
+                    const int64_t i11 = (ir1 - i13 * ne12 * ne1 - i12 * ne1);
+                    if (i11 + 4 > ne1) {
+                        break;
+                    }
+                    const int64_t i03 = i13 / r3;
+                    const int64_t i02 = i12 / r2;
+                    const char * src0_row = (const char *)src0->data + (i02 * nb02 + i03 * nb03);
+                    const char * src1_col = (const char *)wdata +
+                        (src1_cont || src1->type != vec_dot_type
+                            ? (i11 + i12 * ne11 + i13 * ne12 * ne11) * row_size
+                            : (i11 * nb11 + i12 * nb12 + i13 * nb13));
+                    char * dst_col = (char *)dst->data + (i11 * nb1 + i12 * nb2 + i13 * nb3);
+
+                    int64_t ir0 = iir0;
+                    for (; ir0 + 4 <= ir0_lim; ir0 += 4) {
+                        ggml_vedic_gemm_4x4(
+                            (enum ggml_type)type, (int)ne00,
+                            (float *)(dst_col + ir0 * nb0), nb1,
+                            src0_row + ir0 * nb01, nb01,
+                            src1_col, src1_col_stride);
+                    }
+                    for (; ir0 < ir0_lim; ++ir0) {
+                        for (int c = 0; c < 4; ++c) {
+                            vec_dot(ne00, (float *)(dst_col + c * nb1 + ir0 * nb0), 0,
+                                    src0_row + ir0 * nb01, 0,
+                                    src1_col + c * src1_col_stride, 0, 1);
+                        }
+                    }
+                }
+            }
+#endif
+            for (; ir1 < ir1_lim; ir1 += num_rows_per_vec_dot) {
                 const int64_t i13 = (ir1 / (ne12 * ne1));
                 const int64_t i12 = (ir1 - i13 * ne12 * ne1) / ne1;
                 const int64_t i11 = (ir1 - i13 * ne12 * ne1 - i12 * ne1);
@@ -1328,7 +1376,17 @@ static void ggml_compute_forward_mul_mat_one_chunk(
                 //    vec_dot(ne00, &dst_col[ir0], src0_row + ir0*nb01, src1_col);
                 //}
 
-                for (int64_t ir0 = iir0; ir0 < iir0 + blck_0_split && ir0 < ir0_end_split; ++ir0) {
+                const int64_t ir0_lim = MIN(iir0 + blck_0_split, ir0_end_split);
+                int64_t ir0 = iir0;
+#ifdef GGML_USE_VEDIC
+                if (num_rows_per_vec_dot == 1 &&
+                    (type == GGML_TYPE_VQ2_H || type == GGML_TYPE_VQ3_H || type == GGML_TYPE_VTQ1_5_H)) {
+                    for (; ir0 + 4 <= ir0_lim; ir0 += 4) {
+                        ggml_vedic_gemv_4rows((enum ggml_type)type, (int)ne00, &tmp[ir0 - iir0], src0_row + ir0 * nb01, nb01, src1_col);
+                    }
+                }
+#endif
+                for (; ir0 < ir0_lim; ++ir0) {
                     vec_dot(ne00, &tmp[(ir0 - iir0) * num_rows_per_vec_dot], (num_rows_per_vec_dot > 1 ? 16 : 0), src0_row + ir0 * nb01, (num_rows_per_vec_dot > 1 ? nb01 * nr0_split : 0), src1_col, (num_rows_per_vec_dot > 1 ? src1_col_stride : 0), num_rows_per_vec_dot);
                 }
 

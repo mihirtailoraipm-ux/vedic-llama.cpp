@@ -1132,6 +1132,9 @@ struct vk_device_struct {
     vk_pipeline pipeline_fwht_f32[num_fwht_pipelines];
     vk_pipeline pipeline_fwht_f16[num_fwht_pipelines];
     uint32_t    fwht_rows_per_wg[num_fwht_pipelines] = {};
+    vk_pipeline pipeline_vedic_fwht_f32;
+    vk_pipeline pipeline_vedic_fwht_f16;
+    vk_pipeline pipeline_vedic_sparse_axpy_vq2_s_f32;
     vk_pipeline pipeline_cumsum_f32;
     vk_pipeline pipeline_cumsum_small_f32;
     vk_pipeline pipeline_cumsum_multipass1_f32;

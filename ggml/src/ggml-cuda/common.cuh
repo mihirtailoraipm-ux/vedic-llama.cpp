@@ -37,6 +37,31 @@
 #endif // defined(GGML_USE_HIP)
 
 #include "ggml-common.h"
+#include "ggml-vedic.h"
+
+#define QR_KV_NQ4_H  2
+#define QI_KV_NQ4_H  (QK_KV_NQ4_H / (4 * QR_KV_NQ4_H))
+#define QR_KV_NQ2_H  4
+#define QI_KV_NQ2_H  (QK_KV_NQ2_H / (4 * QR_KV_NQ2_H))
+#define QR_VQ2_H     4
+#define QI_VQ2_H     (QK_VEDIC    / (4 * QR_VQ2_H))
+#define QR_VQ3_H     4
+#define QI_VQ3_H     (QK_VEDIC    / (4 * QR_VQ3_H))
+#define QR_VTQ1_5_H  1
+#define QI_VTQ1_5_H  (QK_VEDIC    / 32)
+
+static __device__ __forceinline__ float vedic_cuda_fp16_to_fp32(ggml_fp16_t bits) {
+    half h;
+    memcpy(&h, &bits, sizeof(half));
+    return __half2float(h);
+}
+
+static __device__ __forceinline__ ggml_fp16_t vedic_cuda_fp32_to_fp16(float v) {
+    half h = __float2half(v);
+    ggml_fp16_t bits;
+    memcpy(&bits, &h, sizeof(ggml_fp16_t));
+    return bits;
+}
 
 #define STRINGIZE_IMPL(...) #__VA_ARGS__
 #define STRINGIZE(...) STRINGIZE_IMPL(__VA_ARGS__)

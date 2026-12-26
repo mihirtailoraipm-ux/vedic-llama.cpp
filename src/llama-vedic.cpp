@@ -40,6 +40,60 @@ bool llama_vedic_is_ffn_down_weight(const std::string & name) {
     return parse_blk_tensor(name, il, suf) && suf == "ffn_down.weight";
 }
 
+bool llama_vedic_postnorm_weight_spec(
+        const std::string & name,
+        int64_t             ne0,
+        int32_t             preferred_block_size,
+        bool                ffn_down_rotated,
+        bool                tied_output,
+        int32_t           & block_size_out,
+        int32_t           & layer_id_out,
+        int32_t           & tag_out) {
+#ifdef GGML_USE_VEDIC
+    const int32_t b = (preferred_block_size >= 16 && vedic_is_valid_block_size(preferred_block_size) && (ne0 % preferred_block_size) == 0)
+                    ? preferred_block_size
+                    : vedic_select_block_size((int32_t)ne0);
+    if (b < 16) {
+        return false;
+    }
+    if (name == "output.weight" && !tied_output) {
+        block_size_out = b;
+        layer_id_out   = 0;
+        tag_out        = VEDIC_SIGN_TAG_POSTNORM_OUT;
+        return true;
+    }
+    int il = -1;
+    std::string suf;
+    if (!parse_blk_tensor(name, il, suf)) {
+        return false;
+    }
+    if (suf == "attn_q.weight" || suf == "attn_k.weight" || suf == "attn_v.weight" || suf == "attn_qkv.weight") {
+        block_size_out = b;
+        layer_id_out   = il;
+        tag_out        = VEDIC_SIGN_TAG_POSTNORM_ATTN;
+        return true;
+    }
+    if (suf == "ffn_gate.weight"      || suf == "ffn_up.weight"      || suf == "ffn_gate_up.weight" ||
+        suf == "ffn_gate_exps.weight" || suf == "ffn_up_exps.weight" || suf == "ffn_gate_up_exps.weight") {
+        block_size_out = b;
+        layer_id_out   = il;
+        tag_out        = VEDIC_SIGN_TAG_POSTNORM_FFN;
+        return true;
+    }
+    if (ffn_down_rotated && (suf == "ffn_down.weight" || suf == "ffn_down_exps.weight")) {
+        block_size_out = b;
+        layer_id_out   = il;
+        tag_out        = VEDIC_SIGN_TAG_FFN_DOWN;
+        return true;
+    }
+    return false;
+#else
+    (void)name; (void)ne0; (void)preferred_block_size; (void)ffn_down_rotated; (void)tied_output;
+    (void)block_size_out; (void)layer_id_out; (void)tag_out;
+    return false;
+#endif
+}
+
 enum ggml_type llama_vedic_preset_target_type(
         enum llama_vedic_preset preset,
         const std::string     & name,
@@ -54,9 +108,12 @@ enum ggml_type llama_vedic_preset_target_type(
     int il_pre = -1;
     std::string suf_pre;
     const bool is_blk_pre = parse_blk_tensor(name, il_pre, suf_pre);
-    // Super-weight protection (Vyashti-Samashtih): on deep models (>= 12 layers),
-    // blk.0..2.ffn_down host extreme LLM super-weights (Yu et al., 2024) -> protect at Q4_K!
-    const bool is_superweight_down = is_blk_pre && suf_pre == "ffn_down.weight" && (n_layer >= 12) && (il_pre < 3);
+    // Proportional super-weight protection (Anurupyena + Vyashti-Samashtih):
+    // early n_layer/8 blocks (e.g. blk.0..3 on 32L, blk.0..7 on 64L 32B, blk.0..9 on 80L 70B)
+    // and final 2 blocks host extreme LLM super-weights (Yu et al., 2024) -> protect at Q4_K!
+    const int  sw_early = std::max(3, n_layer / 8);
+    const bool is_superweight_down = is_blk_pre && suf_pre == "ffn_down.weight" && (n_layer >= 12) &&
+                                     (il_pre < sw_early || il_pre >= n_layer - 2);
 
     if (sparse_enabled && llama_vedic_is_ffn_down_weight(name) && div64c) {
         if (is_superweight_down) {
@@ -75,7 +132,24 @@ enum ggml_type llama_vedic_preset_target_type(
         return pref;
     };
 
-    if (name == "token_embd.weight" || name == "output.weight") {
+    // Untied vocabulary classifier head (output.weight): protect at Q6_K/Q4_K so 128k-262k logits never collapse
+    // (<1.2% size impact on 7B-70B, matching upstream Q2_K / IQ2_XS output protection).
+    if (name == "output.weight") {
+        if (n_layer < 12) {
+            return (preset == LLAMA_VEDIC_PRESET_LAPTOP_16GB || preset == LLAMA_VEDIC_PRESET_TERNARY_NATIVE)
+                 ? (div256 ? GGML_TYPE_Q4_K : GGML_TYPE_Q4_0)
+                 : pick_vq(GGML_TYPE_VQ3_H);
+        }
+        switch (preset) {
+            case LLAMA_VEDIC_PRESET_LAPTOP_8GB:
+            case LLAMA_VEDIC_PRESET_ULTRA_2BIT:
+            case LLAMA_VEDIC_PRESET_TERNARY_NATIVE: return div256 ? GGML_TYPE_Q4_K : GGML_TYPE_Q4_0;
+            case LLAMA_VEDIC_PRESET_LAPTOP_16GB:    return div256 ? GGML_TYPE_Q6_K : GGML_TYPE_Q8_0;
+            default:                                return GGML_TYPE_COUNT;
+        }
+    }
+
+    if (name == "token_embd.weight") {
         switch (preset) {
             case LLAMA_VEDIC_PRESET_LAPTOP_8GB:     return pick_vq(GGML_TYPE_VQ3_H);
             case LLAMA_VEDIC_PRESET_LAPTOP_16GB:    return div256 ? GGML_TYPE_Q4_K : GGML_TYPE_Q4_0;
@@ -99,10 +173,12 @@ enum ggml_type llama_vedic_preset_target_type(
 
     // Protect first 2 and last 2 transformer blocks when n_layer >= 6 (Vyashti-Samashtih)
     const bool is_edge_layer = (n_layer >= 6) && (il < 2 || il >= n_layer - 2);
+    // On GQA >= 4 models (ne0 = n_embd >= 4 * ne1), attn_v is 4x-8x smaller than attn_q -> Q4_K costs <0.5% size!
+    const bool is_high_gqa_v = (suf == "attn_v.weight") && (ne1 > 0) && (ne0 >= 4 * ne1);
 
     switch (preset) {
         case LLAMA_VEDIC_PRESET_LAPTOP_8GB:
-            if (is_superweight_down) {
+            if (is_superweight_down || is_high_gqa_v) {
                 return div256 ? GGML_TYPE_Q4_K : GGML_TYPE_Q4_0;
             }
             if (is_edge_layer || suf == "attn_v.weight" || suf == "attn_output.weight") {
@@ -111,7 +187,7 @@ enum ggml_type llama_vedic_preset_target_type(
             return pick_vq(GGML_TYPE_VQ2_H);
 
         case LLAMA_VEDIC_PRESET_LAPTOP_16GB:
-            if (is_superweight_down) {
+            if (is_superweight_down || is_high_gqa_v) {
                 return div256 ? GGML_TYPE_Q4_K : GGML_TYPE_Q4_0;
             }
             if (is_edge_layer || suf == "attn_v.weight" || suf == "attn_output.weight" || suf == "ffn_down.weight") {
@@ -173,7 +249,12 @@ bool llama_vedic_rotator::init(
     const bool want_preset = params && (params->vedic_preset != LLAMA_VEDIC_PRESET_NONE);
     // Keep offline Hadamard rotation explicitly opt-in (--vedic-rotate) so presets do not absorb
     // high-variance RMSNorm gamma into sub-3-bit weights or mismatch unrotated imatrix bases.
-    const bool want_rotate = params && params->vedic_rotate;
+    const bool want_rotate          = params && params->vedic_rotate;
+    const bool want_rotate_postnorm = params && params->vedic_rotate_postnorm;
+
+    if (want_rotate && want_rotate_postnorm) {
+        throw std::runtime_error("vedic_rotate: --vedic-rotate and --vedic-rotate-postnorm are mutually exclusive");
+    }
 
     sparse_enabled = want_sparse;
 
@@ -192,17 +273,51 @@ bool llama_vedic_rotator::init(
         gguf_set_arr_data(ctx_out, "vedic.sparse.thresholds", GGUF_TYPE_FLOAT32, taus.data(), taus.size());
     }
 
-    if (!want_rotate) {
-        enabled = false;
+    if (!want_rotate && !want_rotate_postnorm) {
+        enabled       = false;
+        postnorm_mode = false;
         return false;
     }
 
-    n_embd       = (int32_t)hparams.n_embd;
-    n_head_v_dim = (int32_t)hparams.n_embd_head_v();
-    block_size_res = vedic_select_block_size(n_embd);
-    seed           = (params->vedic_seed != 0) ? params->vedic_seed : VEDIC_DEFAULT_SEED;
+    n_embd           = (int32_t)hparams.n_embd;
+    n_head_v_dim     = (int32_t)hparams.n_embd_head_v();
+    block_size_res   = vedic_select_block_size(n_embd);
+    seed             = (params->vedic_seed != 0) ? params->vedic_seed : VEDIC_DEFAULT_SEED;
     // ADR-003: NEVER rotate ffn_down input when Vilokanam sparsity is enabled!
     ffn_down_rotated = want_sparse ? false : params->vedic_rotate_ffn_down;
+    tied_output      = (ml.weights_map.count("output.weight") == 0);
+
+    if (want_rotate_postnorm) {
+        // Option 4B (Parseval-Exact Sub-Block Hadamard):
+        // When paired with 16-element asymmetric (scale, min) VQ2_H / VQ3_H presets (laptop-8gb, laptop-16gb, ultra-2bit),
+        // align post-norm FWHT block size to B = 16 so intra-sub-block spikes are smoothed by 4x with ZERO cross-sub-block
+        // variance leakage and 100% Parseval-exact per-sub-block imatrix importance preservation!
+        if ((params->vedic_preset == LLAMA_VEDIC_PRESET_LAPTOP_8GB  ||
+             params->vedic_preset == LLAMA_VEDIC_PRESET_LAPTOP_16GB ||
+             params->vedic_preset == LLAMA_VEDIC_PRESET_ULTRA_2BIT) &&
+            (n_embd % 16) == 0) {
+            block_size_res = 16;
+        }
+        if (block_size_res < 16) {
+            throw std::runtime_error(format("vedic_rotate_postnorm: unsupported n_embd=%d (B=%d)", n_embd, block_size_res));
+        }
+        enabled       = true;
+        postnorm_mode = true;
+
+        gguf_set_val_u32 (ctx_out, "vedic.format_version",            1);
+        gguf_set_val_bool(ctx_out, "vedic.hadamard.postnorm",         true);
+        gguf_set_val_u32 (ctx_out, "vedic.hadamard.block_size",       (uint32_t)block_size_res);
+        gguf_set_val_u64 (ctx_out, "vedic.hadamard.seed",             seed);
+        gguf_set_val_bool(ctx_out, "vedic.hadamard.ffn_down_rotated", ffn_down_rotated);
+        gguf_set_val_bool(ctx_out, "vedic.hadamard.tied_output",      tied_output);
+
+        LLAMA_LOG_INFO("%s: enabled universal Vedic post-norm FWHT rotation (B=%d, ffn_down_rot=%s, tied_output=%s, seed=0x%016llx)\n",
+                       __func__, block_size_res,
+                       ffn_down_rotated ? "true" : "false",
+                       tied_output      ? "true" : "false",
+                       (unsigned long long)seed);
+        return true;
+    }
 
     if (block_size_res < 16 || !vedic_is_valid_block_size(n_head_v_dim)) {
         throw std::runtime_error(
@@ -269,9 +384,13 @@ bool llama_vedic_rotator::init(
 #endif
 }
 
-bool llama_vedic_rotator::needs_transform(const std::string & name) const {
+bool llama_vedic_rotator::needs_transform(const std::string & name, int64_t ne0) const {
     if (!enabled) {
         return false;
+    }
+    if (postnorm_mode) {
+        int32_t b = 0, lid = 0, tag = 0;
+        return llama_vedic_postnorm_weight_spec(name, ne0, block_size_res, ffn_down_rotated, tied_output, b, lid, tag);
     }
     if (name == "token_embd.weight") {
         return true;
@@ -300,11 +419,81 @@ bool llama_vedic_rotator::needs_transform(const std::string & name) const {
     return false;
 }
 
+bool llama_vedic_rotator::has_rotated_input(const std::string & name, int64_t ne0) const {
+    if (!enabled) {
+        return false;
+    }
+    if (postnorm_mode) {
+        int32_t b = 0, lid = 0, tag = 0;
+        return llama_vedic_postnorm_weight_spec(name, ne0, block_size_res, ffn_down_rotated, tied_output, b, lid, tag);
+    }
+    if (name == "output.weight" && !tied_output) {
+        return true;
+    }
+    int il = -1;
+    std::string suf;
+    if (parse_blk_tensor(name, il, suf)) {
+        return suf == "attn_q.weight"      ||
+               suf == "attn_k.weight"      ||
+               suf == "attn_v.weight"      ||
+               suf == "attn_output.weight" ||
+               suf == "ffn_gate.weight"    ||
+               suf == "ffn_up.weight"      ||
+               (suf == "ffn_down.weight" && ffn_down_rotated);
+    }
+    return false;
+}
+
+const float * llama_vedic_rotator::project_imatrix(
+        const std::string  & name,
+        const float        * imatrix,
+        int64_t              ne0,
+        std::vector<float> & scratch) const {
+#ifdef GGML_USE_VEDIC
+    if (!imatrix || !has_rotated_input(name, ne0)) {
+        return imatrix;
+    }
+    int32_t b = vedic_select_block_size((int32_t)ne0);
+    if (postnorm_mode) {
+        int32_t lid = 0, tag = 0;
+        if (!llama_vedic_postnorm_weight_spec(name, ne0, block_size_res, ffn_down_rotated, tied_output, b, lid, tag)) {
+            return imatrix;
+        }
+    } else {
+        int il = -1;
+        std::string suf;
+        if (parse_blk_tensor(name, il, suf) && suf == "attn_output.weight") {
+            b = n_head_v_dim;
+        } else if (!parse_blk_tensor(name, il, suf) || suf != "ffn_down.weight") {
+            b = block_size_res;
+        }
+    }
+    if (b < 16 || (ne0 % b) != 0) {
+        return imatrix;
+    }
+    scratch.resize((size_t)ne0);
+    for (int64_t off = 0; off < ne0; off += b) {
+        double sum = 0.0;
+        for (int32_t j = 0; j < b; ++j) {
+            sum += (double)imatrix[off + j];
+        }
+        const float avg = (float)(sum / (double)b);
+        for (int32_t j = 0; j < b; ++j) {
+            scratch[(size_t)(off + j)] = avg;
+        }
+    }
+    return scratch.data();
+#else
+    (void)name; (void)ne0; (void)scratch;
+    return imatrix;
+#endif
+}
+
 bool llama_vedic_rotator::needs_full_tensor(const std::string & name) const {
     if (sparse_enabled && llama_vedic_is_ffn_down_weight(name)) {
         return true;
     }
-    if (!enabled) {
+    if (!enabled || postnorm_mode) {
         return false;
     }
     int il = -1;
@@ -353,6 +542,18 @@ void llama_vedic_rotator::transform_slab(
         int64_t             nrows_cur) const {
 #ifdef GGML_USE_VEDIC
     if (!enabled) {
+        return;
+    }
+
+    if (postnorm_mode) {
+        int32_t b = 0, lid = 0, tag = 0;
+        if (llama_vedic_postnorm_weight_spec(name, n_per_row, block_size_res, ffn_down_rotated, tied_output, b, lid, tag)) {
+            for (int64_t r = 0; r < nrows_cur; ++r) {
+                vedic_hadamard_apply_seeded_f32(
+                    data + r * n_per_row, (int32_t)n_per_row, b,
+                    seed, lid, tag, false);
+            }
+        }
         return;
     }
 

@@ -849,6 +849,138 @@ f16vec4 dequantFuncQ6_K_v(const in decodeBufQ6_K bl, const in uint blockCoords[2
     return f16vec4((vec4(qi) - vec4(32.0f)) * vec4(float(dscale)));
 }
 
+layout(buffer_reference, std430, buffer_reference_align = 2) buffer decodeBufKV_NQ4_H {
+   readonly block_kv_nq4_h_packed16 block;
+};
+
+float16_t dequantFuncKV_NQ4_H(const in decodeBufKV_NQ4_H bl, const in uint blockCoords[2], const in uint coordInBlock[2])
+{
+    const uint idx = coordInBlock[1];
+    const uint w   = uint(bl.block.qs[idx >> 2u]);
+    const uint nib = (w >> ((idx & 3u) * 4u)) & 0xFu;
+    return bl.block.base + bl.block.d * (float16_t(nib) - float16_t(8.0));
+}
+
+f16vec4 dequantFuncKV_NQ4_H_v(const in decodeBufKV_NQ4_H bl, const in uint blockCoords[2], const in uint coordInBlock[2])
+{
+    const uint idx = coordInBlock[1];
+    const uint w   = uint(bl.block.qs[idx >> 2u]);
+    const vec4 nibs = vec4(w & 0xFu, (w >> 4u) & 0xFu, (w >> 8u) & 0xFu, (w >> 12u) & 0xFu);
+    return f16vec4(float(bl.block.base) + float(bl.block.d) * (nibs - 8.0f));
+}
+
+layout(buffer_reference, std430, buffer_reference_align = 2) buffer decodeBufKV_NQ2_H {
+   readonly block_kv_nq2_h block;
+};
+
+float16_t dequantFuncKV_NQ2_H(const in decodeBufKV_NQ2_H bl, const in uint blockCoords[2], const in uint coordInBlock[2])
+{
+    const uint idx  = coordInBlock[1];
+    const uint code = (uint(bl.block.qs[idx >> 2u]) >> ((idx & 3u) * 2u)) & 3u;
+    return bl.block.base + bl.block.d * (float16_t(2u * code) - float16_t(3.0));
+}
+
+f16vec4 dequantFuncKV_NQ2_H_v(const in decodeBufKV_NQ2_H bl, const in uint blockCoords[2], const in uint coordInBlock[2])
+{
+    const uint idx = coordInBlock[1];
+    const uint b   = uint(bl.block.qs[idx >> 2u]);
+    const vec4 codes = vec4(b & 3u, (b >> 2u) & 3u, (b >> 4u) & 3u, (b >> 6u) & 3u);
+    return f16vec4(float(bl.block.base) + float(bl.block.d) * (2.0f * codes - 3.0f));
+}
+
+layout(buffer_reference, std430, buffer_reference_align = 2) buffer decodeBufVQ2_H {
+   readonly block_vq2_h block;
+};
+
+layout(buffer_reference, std430, buffer_reference_align = 4) buffer decodeBufVQ2_H_packed32 {
+   readonly block_vq2_h_packed32 block;
+};
+
+float16_t dequantFuncVQ2_H(const in decodeBufVQ2_H bl, const in uint blockCoords[2], const in uint coordInBlock[2])
+{
+    const uint idx = coordInBlock[1];
+    const uint sb  = idx >> 4u;
+    const uint sh  = (sb & 3u) * 2u;
+    const uint qsi = ((sb >> 2u) * 16u) + (idx & 15u);
+    const uint sc  = uint(bl.block.scales[sb]);
+    const float q  = float((uint(bl.block.qs[qsi]) >> sh) & 3u);
+    return float16_t(float(bl.block.d) * float(sc & 0xFu) * q - float(bl.block.dmin) * float(sc >> 4u));
+}
+
+f16vec4 dequantFuncVQ2_H_v(const in decodeBufVQ2_H bl, const in uint blockCoords[2], const in uint coordInBlock[2])
+{
+    decodeBufVQ2_H_packed32 bl32 = decodeBufVQ2_H_packed32(bl);
+    const uint idx      = coordInBlock[1];
+    const uint sb       = idx >> 4u;
+    const uint sh       = (sb & 3u) * 2u;
+    const uint word_idx = ((sb >> 2u) << 2u) | ((idx & 15u) >> 2u);
+    const uint sc       = uint(bl.block.scales[sb]);
+    const float dl      = float(bl.block.d)    * float(sc & 0xFu);
+    const float ml      = float(bl.block.dmin) * float(sc >> 4u);
+    const u8vec4 qi     = unpack8((uint32_t(bl32.block.qs[word_idx]) >> sh) & 0x03030303u);
+    return f16vec4(vec4(qi) * dl - vec4(ml));
+}
+
+layout(buffer_reference, std430, buffer_reference_align = 2) buffer decodeBufVQ3_H {
+   readonly block_vq3_h block;
+};
+
+layout(buffer_reference, std430, buffer_reference_align = 4) buffer decodeBufVQ3_H_packed32 {
+   readonly block_vq3_h_packed32 block;
+};
+
+float16_t dequantFuncVQ3_H(const in decodeBufVQ3_H bl, const in uint blockCoords[2], const in uint coordInBlock[2])
+{
+    const uint idx = coordInBlock[1];
+    const uint sb  = idx >> 4u;
+    const uint sh  = (sb & 3u) * 2u;
+    const uint bit = sb & 7u;
+    const uint qli = ((sb >> 2u) * 16u) + (idx & 15u);
+    const uint qhi = ((sb >> 3u) * 16u) + (idx & 15u);
+    const uint sc  = uint(bl.block.scales[sb]);
+    const uint q   = ((uint(bl.block.qs_lo[qli]) >> sh) & 3u) | (((uint(bl.block.qs_hi[qhi]) >> bit) & 1u) << 2u);
+    return float16_t(float(bl.block.d) * float(sc & 0xFu) * float(q) - float(bl.block.dmin) * float(sc >> 4u));
+}
+
+f16vec4 dequantFuncVQ3_H_v(const in decodeBufVQ3_H bl, const in uint blockCoords[2], const in uint coordInBlock[2])
+{
+    decodeBufVQ3_H_packed32 bl32 = decodeBufVQ3_H_packed32(bl);
+    const uint idx  = coordInBlock[1];
+    const uint sb   = idx >> 4u;
+    const uint sh   = (sb & 3u) * 2u;
+    const uint bit  = sb & 7u;
+    const uint lo_w = ((sb >> 2u) << 2u) | ((idx & 15u) >> 2u);
+    const uint hi_w = ((sb >> 3u) << 2u) | ((idx & 15u) >> 2u);
+    const uint sc   = uint(bl.block.scales[sb]);
+    const float dl  = float(bl.block.d)    * float(sc & 0xFu);
+    const float ml  = float(bl.block.dmin) * float(sc >> 4u);
+    const uint ql4  = (uint32_t(bl32.block.qs_lo[lo_w]) >> sh) & 0x03030303u;
+    const uint qh4  = ((uint32_t(bl32.block.qs_hi[hi_w]) >> bit) & 0x01010101u) << 2u;
+    const u8vec4 qi = unpack8(ql4 | qh4);
+    return f16vec4(vec4(qi) * dl - vec4(ml));
+}
+
+layout(buffer_reference, std430, buffer_reference_align = 4) buffer decodeBufVTQ1_5_H {
+   readonly block_vtq1_5_h block;
+};
+
+float16_t dequantFuncVTQ1_5_H(const in decodeBufVTQ1_5_H bl, const in uint blockCoords[2], const in uint coordInBlock[2])
+{
+    const uint e = coordInBlock[1];
+    return float16_t(bl.block.d * vtq1_5_h_trit(uint(bl.block.qs[e / 5u]), e % 5u));
+}
+
+f16vec4 dequantFuncVTQ1_5_H_v(const in decodeBufVTQ1_5_H bl, const in uint blockCoords[2], const in uint coordInBlock[2])
+{
+    const uint e = coordInBlock[1];
+    const float d = bl.block.d;
+    return f16vec4(
+        d * vtq1_5_h_trit(uint(bl.block.qs[(e + 0u) / 5u]), (e + 0u) % 5u),
+        d * vtq1_5_h_trit(uint(bl.block.qs[(e + 1u) / 5u]), (e + 1u) % 5u),
+        d * vtq1_5_h_trit(uint(bl.block.qs[(e + 2u) / 5u]), (e + 2u) % 5u),
+        d * vtq1_5_h_trit(uint(bl.block.qs[(e + 3u) / 5u]), (e + 3u) % 5u));
+}
+
 #if defined(DATA_A_IQ1_S)
 layout(buffer_reference, std430, buffer_reference_align = 2) buffer decodeBufIQ1_S {
    readonly block_iq1_s block;
@@ -1486,6 +1618,21 @@ float16_t dequantFuncF8_E4M3(const in decodeBufF8_E4M3 bl, const in uint blockCo
 #elif defined(DATA_A_Q6_K)
 #define dequantFuncA dequantFuncQ6_K
 #define dequantFuncA_v dequantFuncQ6_K_v
+#elif defined(DATA_A_KV_NQ4_H)
+#define dequantFuncA dequantFuncKV_NQ4_H
+#define dequantFuncA_v dequantFuncKV_NQ4_H_v
+#elif defined(DATA_A_KV_NQ2_H)
+#define dequantFuncA dequantFuncKV_NQ2_H
+#define dequantFuncA_v dequantFuncKV_NQ2_H_v
+#elif defined(DATA_A_VQ2_H)
+#define dequantFuncA dequantFuncVQ2_H
+#define dequantFuncA_v dequantFuncVQ2_H_v
+#elif defined(DATA_A_VQ3_H)
+#define dequantFuncA dequantFuncVQ3_H
+#define dequantFuncA_v dequantFuncVQ3_H_v
+#elif defined(DATA_A_VTQ1_5_H)
+#define dequantFuncA dequantFuncVTQ1_5_H
+#define dequantFuncA_v dequantFuncVTQ1_5_H_v
 #elif defined(DATA_A_IQ1_S)
 #define dequantFuncA dequantFuncIQ1_S
 #define dequantFuncA_v dequantFuncIQ1_S_v

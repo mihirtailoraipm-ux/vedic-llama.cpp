@@ -153,6 +153,7 @@ struct llama_hparams {
     struct llama_vedic_hparams {
         uint32_t format_version      = 0;
         bool     hadamard_enabled    = false;
+        bool     postnorm_enabled    = false;
         uint32_t block_size          = 256;
         uint64_t seed                = 0;
         bool     ffn_down_rotated    = false;
@@ -161,6 +162,9 @@ struct llama_hparams {
         bool     sparse_enabled      = false;
         uint32_t n_sparse_thresholds = 0;
         std::array<float, LLAMA_MAX_LAYERS> sparse_thresholds = {};
+        float    max_attn_k_bias     = 0.0f;
+        float    max_attn_v_bias     = 0.0f;
+        uint32_t max_gqa_ratio       = 1;
     } vedic;
     float f_norm_rms_eps_latent = 0.0f; // RMS norm of the MLA q/kv latents (Raon-1 mini)
 

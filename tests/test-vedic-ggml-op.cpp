@@ -197,8 +197,8 @@ int main() {
             //    Covers: mul_mv (decode ne11=1), mul_mv_mma/ext (ne11=4,7), mul_mm (prefill ne11=64),
             //            get_rows, cpy (F32 <-> KV_NQ*), set_rows (F32+I64 -> KV_NQ*), and FLASH_ATTN_EXT!
             {
-                const enum ggml_type test_types[4] = {
-                    GGML_TYPE_VQ2_H, GGML_TYPE_VQ3_H, GGML_TYPE_KV_NQ4_H, GGML_TYPE_KV_NQ2_H
+                const enum ggml_type test_types[5] = {
+                    GGML_TYPE_VQ2_H, GGML_TYPE_VQ3_H, GGML_TYPE_VTQ1_5_H, GGML_TYPE_KV_NQ4_H, GGML_TYPE_KV_NQ2_H
                 };
                 const int64_t ne00 = 512;
                 const int64_t ne01 = 131; // non-multiple of 4/8/64 to exercise bounds guards!
@@ -435,8 +435,55 @@ int main() {
                     const double ms_q2k = bench_gpu(GGML_TYPE_Q2_K);
                     const double ms_vq2 = bench_gpu(GGML_TYPE_VQ2_H);
                     const double ms_vq3 = bench_gpu(GGML_TYPE_VQ3_H);
-                    std::printf("[BENCH] Native GPU (%s) GEMV (2048x4096): Q4_K=%.3f ms | Q2_K=%.3f ms | VQ2_H=%.3f ms | VQ3_H=%.3f ms\n",
-                                ggml_backend_dev_name(gpu_dev), ms_q4k, ms_q2k, ms_vq2, ms_vq3);
+                    const double ms_vtq = bench_gpu(GGML_TYPE_VTQ1_5_H);
+                    std::printf("[BENCH] Native GPU (%s) GEMV (2048x4096): Q4_K=%.3f ms | Q2_K=%.3f ms | VQ2_H=%.3f ms | VQ3_H=%.3f ms | VTQ1_5_H=%.3f ms\n",
+                                ggml_backend_dev_name(gpu_dev), ms_q4k, ms_q2k, ms_vq2, ms_vq3, ms_vtq);
+                }
+
+                // 4e. Native GPU Vilokanam Column-Strip Sparse AXPY (GGML_OP_VEDIC_SPARSE_AXPY, n_tok=1 & n_tok=5)
+                {
+                    const int64_t n_out = 512;
+                    const int64_t n_in  = 704; // non-multiple of 64 + non-trivial tail!
+                    const int64_t n_strips = n_out / QK_VQ2_S;
+                    std::vector<float> W_f((size_t)(n_in * n_out));
+                    for (float & v : W_f) v = nd_m(rng_m);
+                    std::vector<block_vq2_s_col> W_s((size_t)(n_in * n_strips));
+                    quantize_vq2_s(W_f.data(), W_s.data(), n_in, n_out, nullptr);
+
+                    float worst_sp_diff = 0.0f;
+                    for (int64_t n_tok : { (int64_t)1, (int64_t)5 }) {
+                        std::vector<float> H_f((size_t)(n_in * n_tok));
+                        for (float & v : H_f) v = nd_m(rng_m) * 4.0f;
+                        const float tau = 0.35f; // ~40%+ columns skipped dynamically
+
+                        auto run_sp = [&](ggml_backend_t bk) -> std::vector<float> {
+                            struct ggml_init_params p = { 8 * 1024 * 1024, nullptr, true };
+                            ggml_context * ctx = ggml_init(p);
+                            ggml_tensor * W = ggml_new_tensor_2d(ctx, GGML_TYPE_VQ2_S, n_out, n_in);
+                            ggml_tensor * H = ggml_new_tensor_2d(ctx, GGML_TYPE_F32,   n_in,  n_tok);
+                            ggml_tensor * Y = ggml_vedic_mul_mat_sparse_col(ctx, W, H, tau);
+                            ggml_backend_buffer_t buf = ggml_backend_alloc_ctx_tensors(ctx, bk);
+                            ggml_backend_tensor_set(W, W_s.data(), 0, W_s.size() * sizeof(block_vq2_s_col));
+                            ggml_backend_tensor_set(H, H_f.data(), 0, H_f.size() * sizeof(float));
+                            ggml_cgraph * gf = ggml_new_graph(ctx);
+                            ggml_build_forward_expand(gf, Y);
+                            check(ggml_backend_graph_compute(bk, gf) == GGML_STATUS_SUCCESS, "compute ggml_vedic_sparse_axpy");
+                            std::vector<float> out((size_t)(n_out * n_tok));
+                            ggml_backend_tensor_get(Y, out.data(), 0, out.size() * sizeof(float));
+                            ggml_backend_buffer_free(buf);
+                            ggml_free(ctx);
+                            return out;
+                        };
+
+                        auto y_cpu = run_sp(cpu);
+                        auto y_gpu = run_sp(gpu);
+                        for (size_t i = 0; i < y_cpu.size(); ++i) {
+                            worst_sp_diff = std::fmax(worst_sp_diff, std::fabs(y_cpu[i] - y_gpu[i]));
+                        }
+                    }
+                    std::printf("[PASS] Native GPU (%s) VQ2_S   : ggml_vedic_sparse_axpy(n_tok=1,5) max_diff=%.2e\n",
+                                ggml_backend_dev_name(gpu_dev), worst_sp_diff);
+                    check(worst_sp_diff < 1e-4f, "GPU == CPU ggml_vedic_sparse_axpy (< 1e-4)");
                 }
             }
             ggml_backend_free(gpu);

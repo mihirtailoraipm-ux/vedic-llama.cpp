@@ -270,6 +270,47 @@ struct vk_op_fwht_push_constants {
     float scale;
 };
 
+struct vk_op_vedic_fwht_push_constants {
+    uint32_t ne00;
+    uint32_t ne01;
+    uint32_t ne02;
+    uint32_t n_rows;
+    uint32_t s_nb1;
+    uint32_t s_nb2;
+    uint32_t s_nb3;
+    uint32_t d_nb1;
+    uint32_t d_nb2;
+    uint32_t d_nb3;
+    uint32_t src_offset;
+    uint32_t dst_offset;
+    uint32_t block_size;
+    uint32_t inverse;
+    uint32_t has_seed;
+    uint32_t base_state_lo;
+    uint32_t base_state_hi;
+};
+static_assert(sizeof(vk_op_vedic_fwht_push_constants) <= 128, "sizeof(vk_op_vedic_fwht_push_constants) must be <= 128");
+
+struct vk_op_vedic_sparse_axpy_push_constants {
+    uint32_t n_out;
+    uint32_t n_in;
+    uint32_t n_strips;
+    uint32_t n_tok;
+    uint32_t ne11;
+    uint32_t ne12;
+    uint32_t h_nb1;
+    uint32_t h_nb2;
+    uint32_t h_nb3;
+    uint32_t d_nb1;
+    uint32_t d_nb2;
+    uint32_t d_nb3;
+    uint32_t w_offset_u16;
+    uint32_t h_offset;
+    uint32_t d_offset;
+    float    tau;
+};
+static_assert(sizeof(vk_op_vedic_sparse_axpy_push_constants) <= 128, "sizeof(vk_op_vedic_sparse_axpy_push_constants) must be <= 128");
+
 struct vk_op_dsv4_hc_comb_push_constants {
     uint32_t n_tokens;
 

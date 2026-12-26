@@ -170,6 +170,8 @@ static void usage(const char * executable) {
     printf("                                      lower it to quantize models with very large tensors on a machine with little RAM\n\n");
     printf("  --vedic-rotate\n");
     printf("                                      apply offline Vedic Hadamard rotation + RMSNorm gamma fusion (ADR-001..003)\n");
+    printf("  --vedic-rotate-postnorm\n");
+    printf("                                      apply universal post-norm pure FWHT input rotation (no gamma inflation; supports all archs + MoE)\n");
     printf("  --vedic-no-ffn-down-rotate\n");
     printf("                                      keep ffn_down input unrotated for Vilokanam sparse FFN compatibility (ADR-003)\n");
     printf("  --vedic-seed N\n");
@@ -758,6 +760,8 @@ int llama_quantize(int argc, char ** argv) {
             }
         } else if (strcmp(argv[arg_idx], "--vedic-rotate") == 0) {
             params.vedic_rotate = true;
+        } else if (strcmp(argv[arg_idx], "--vedic-rotate-postnorm") == 0) {
+            params.vedic_rotate_postnorm = true;
         } else if (strcmp(argv[arg_idx], "--vedic-no-ffn-down-rotate") == 0) {
             params.vedic_rotate_ffn_down = false;
         } else if (strcmp(argv[arg_idx], "--vedic-seed") == 0) {

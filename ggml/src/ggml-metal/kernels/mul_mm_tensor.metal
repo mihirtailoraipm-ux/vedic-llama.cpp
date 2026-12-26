@@ -520,6 +520,7 @@ template [[host_name("kernel_mul_mm_tensor_tq2_0_f32")]]   kernel mul_mm_tensor_
 template [[host_name("kernel_mul_mm_tensor_tq1_0_f32")]]   kernel mul_mm_tensor_t kernel_mul_mm_tensor<half, half, block_tq1_0,   QK_NL, dequantize_tq1_0,   float, float>;
 template [[host_name("kernel_mul_mm_tensor_vq2_h_f32")]]   kernel mul_mm_tensor_t kernel_mul_mm_tensor<half, half, block_vq2_h,   QK_NL, dequantize_vq2_h,   float, float>;
 template [[host_name("kernel_mul_mm_tensor_vq3_h_f32")]]   kernel mul_mm_tensor_t kernel_mul_mm_tensor<half, half, block_vq3_h,   QK_NL, dequantize_vq3_h,   float, float>;
+template [[host_name("kernel_mul_mm_tensor_vtq1_5_h_f32")]] kernel mul_mm_tensor_t kernel_mul_mm_tensor<half, half, block_vtq1_5_h, QK_NL, dequantize_vtq1_5_h, float, float>;
 template [[host_name("kernel_mul_mm_tensor_kv_nq4_h_f32")]] kernel mul_mm_tensor_t kernel_mul_mm_tensor<half, half, block_kv_nq4_h, 8,    dequantize_kv_nq4_h, float, float>;
 template [[host_name("kernel_mul_mm_tensor_kv_nq2_h_f32")]] kernel mul_mm_tensor_t kernel_mul_mm_tensor<half, half, block_kv_nq2_h, 8,    dequantize_kv_nq2_h, float, float>;
 
@@ -553,6 +554,7 @@ template [[host_name("kernel_mul_mm_tensor_tq2_0_f16")]]   kernel mul_mm_tensor_
 template [[host_name("kernel_mul_mm_tensor_tq1_0_f16")]]   kernel mul_mm_tensor_t kernel_mul_mm_tensor<half, half, block_tq1_0,   QK_NL, dequantize_tq1_0,   float, half>;
 template [[host_name("kernel_mul_mm_tensor_vq2_h_f16")]]   kernel mul_mm_tensor_t kernel_mul_mm_tensor<half, half, block_vq2_h,   QK_NL, dequantize_vq2_h,   float, half>;
 template [[host_name("kernel_mul_mm_tensor_vq3_h_f16")]]   kernel mul_mm_tensor_t kernel_mul_mm_tensor<half, half, block_vq3_h,   QK_NL, dequantize_vq3_h,   float, half>;
+template [[host_name("kernel_mul_mm_tensor_vtq1_5_h_f16")]] kernel mul_mm_tensor_t kernel_mul_mm_tensor<half, half, block_vtq1_5_h, QK_NL, dequantize_vtq1_5_h, float, half>;
 template [[host_name("kernel_mul_mm_tensor_kv_nq4_h_f16")]] kernel mul_mm_tensor_t kernel_mul_mm_tensor<half, half, block_kv_nq4_h, 8,    dequantize_kv_nq4_h, float, half>;
 template [[host_name("kernel_mul_mm_tensor_kv_nq2_h_f16")]] kernel mul_mm_tensor_t kernel_mul_mm_tensor<half, half, block_kv_nq2_h, 8,    dequantize_kv_nq2_h, float, half>;
 
@@ -618,6 +620,7 @@ template [[host_name("kernel_mul_mm_id_tensor_tq2_0_f32")]]   kernel mul_mm_id_t
 template [[host_name("kernel_mul_mm_id_tensor_tq1_0_f32")]]   kernel mul_mm_id_tensor_t kernel_mul_mm_id_tensor<half, half, block_tq1_0,   QK_NL, dequantize_tq1_0,   float, float>;
 template [[host_name("kernel_mul_mm_id_tensor_vq2_h_f32")]]   kernel mul_mm_id_tensor_t kernel_mul_mm_id_tensor<half, half, block_vq2_h,   QK_NL, dequantize_vq2_h,   float, float>;
 template [[host_name("kernel_mul_mm_id_tensor_vq3_h_f32")]]   kernel mul_mm_id_tensor_t kernel_mul_mm_id_tensor<half, half, block_vq3_h,   QK_NL, dequantize_vq3_h,   float, float>;
+template [[host_name("kernel_mul_mm_id_tensor_vtq1_5_h_f32")]] kernel mul_mm_id_tensor_t kernel_mul_mm_id_tensor<half, half, block_vtq1_5_h, QK_NL, dequantize_vtq1_5_h, float, float>;
 template [[host_name("kernel_mul_mm_id_tensor_kv_nq4_h_f32")]] kernel mul_mm_id_tensor_t kernel_mul_mm_id_tensor<half, half, block_kv_nq4_h, 8,    dequantize_kv_nq4_h, float, float>;
 template [[host_name("kernel_mul_mm_id_tensor_kv_nq2_h_f32")]] kernel mul_mm_id_tensor_t kernel_mul_mm_id_tensor<half, half, block_kv_nq2_h, 8,    dequantize_kv_nq2_h, float, float>;
 
@@ -652,6 +655,7 @@ template [[host_name("kernel_mul_mm_id_tensor_tq2_0_f32_prec_bf16")]]   kernel m
 template [[host_name("kernel_mul_mm_id_tensor_tq1_0_f32_prec_bf16")]]   kernel mul_mm_id_tensor_t kernel_mul_mm_id_tensor<half, bfloat, block_tq1_0,   QK_NL, dequantize_tq1_0,   float, float>;
 template [[host_name("kernel_mul_mm_id_tensor_vq2_h_f32_prec_bf16")]]   kernel mul_mm_id_tensor_t kernel_mul_mm_id_tensor<half, bfloat, block_vq2_h,   QK_NL, dequantize_vq2_h,   float, float>;
 template [[host_name("kernel_mul_mm_id_tensor_vq3_h_f32_prec_bf16")]]   kernel mul_mm_id_tensor_t kernel_mul_mm_id_tensor<half, bfloat, block_vq3_h,   QK_NL, dequantize_vq3_h,   float, float>;
+template [[host_name("kernel_mul_mm_id_tensor_vtq1_5_h_f32_prec_bf16")]] kernel mul_mm_id_tensor_t kernel_mul_mm_id_tensor<half, bfloat, block_vtq1_5_h, QK_NL, dequantize_vtq1_5_h, float, float>;
 template [[host_name("kernel_mul_mm_id_tensor_kv_nq4_h_f32_prec_bf16")]] kernel mul_mm_id_tensor_t kernel_mul_mm_id_tensor<half, bfloat, block_kv_nq4_h, 8,    dequantize_kv_nq4_h, float, float>;
 template [[host_name("kernel_mul_mm_id_tensor_kv_nq2_h_f32_prec_bf16")]] kernel mul_mm_id_tensor_t kernel_mul_mm_id_tensor<half, bfloat, block_kv_nq2_h, 8,    dequantize_kv_nq2_h, float, float>;
 #endif
@@ -691,6 +695,7 @@ template [[host_name("kernel_mul_mm_id_tensor_tq2_0_f16")]]   kernel mul_mm_id_t
 template [[host_name("kernel_mul_mm_id_tensor_tq1_0_f16")]]   kernel mul_mm_id_tensor_t kernel_mul_mm_id_tensor<half, half, block_tq1_0,   QK_NL, dequantize_tq1_0,   float, half>;
 template [[host_name("kernel_mul_mm_id_tensor_vq2_h_f16")]]   kernel mul_mm_id_tensor_t kernel_mul_mm_id_tensor<half, half, block_vq2_h,   QK_NL, dequantize_vq2_h,   float, half>;
 template [[host_name("kernel_mul_mm_id_tensor_vq3_h_f16")]]   kernel mul_mm_id_tensor_t kernel_mul_mm_id_tensor<half, half, block_vq3_h,   QK_NL, dequantize_vq3_h,   float, half>;
+template [[host_name("kernel_mul_mm_id_tensor_vtq1_5_h_f16")]] kernel mul_mm_id_tensor_t kernel_mul_mm_id_tensor<half, half, block_vtq1_5_h, QK_NL, dequantize_vtq1_5_h, float, half>;
 template [[host_name("kernel_mul_mm_id_tensor_kv_nq4_h_f16")]] kernel mul_mm_id_tensor_t kernel_mul_mm_id_tensor<half, half, block_kv_nq4_h, 8,    dequantize_kv_nq4_h, float, half>;
 template [[host_name("kernel_mul_mm_id_tensor_kv_nq2_h_f16")]] kernel mul_mm_id_tensor_t kernel_mul_mm_id_tensor<half, half, block_kv_nq2_h, 8,    dequantize_kv_nq2_h, float, half>;
 

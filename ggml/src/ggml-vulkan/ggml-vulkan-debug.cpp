@@ -1401,6 +1401,18 @@ void ggml_vk_check_results_0(ggml_backend_vk_context * ctx, ggml_cgraph * cgraph
             const int32_t s2 = tensor->op_params[2];
             const int32_t s3 = tensor->op_params[3];
             tensor_clone = ggml_roll(ggml_ctx, src_clone[0], s0, s1, s2, s3);
+        } else if (tensor->op == GGML_OP_VEDIC_FWHT) {
+            const int32_t  block_size = ggml_get_op_params_i32(tensor, 0);
+            const uint32_t seed_lo    = (uint32_t)ggml_get_op_params_i32(tensor, 1);
+            const uint32_t seed_hi    = (uint32_t)ggml_get_op_params_i32(tensor, 2);
+            const uint64_t seed       = (uint64_t)seed_lo | ((uint64_t)seed_hi << 32);
+            const int32_t  layer_id   = ggml_get_op_params_i32(tensor, 3);
+            const int32_t  tag        = ggml_get_op_params_i32(tensor, 4);
+            const bool     inverse    = ggml_get_op_params_i32(tensor, 5) != 0;
+            tensor_clone = ggml_vedic_fwht(ggml_ctx, src_clone[0], block_size, seed, layer_id, tag, inverse);
+        } else if (tensor->op == GGML_OP_VEDIC_SPARSE_AXPY) {
+            const float tau = ggml_get_op_params_f32(tensor, 0);
+            tensor_clone = ggml_vedic_mul_mat_sparse_col(ggml_ctx, src_clone[0], src_clone[1], tau);
         }
         else {
             std::cerr << "Missing vk_check_results OP: " << ggml_op_name(tensor->op) << std::endl;

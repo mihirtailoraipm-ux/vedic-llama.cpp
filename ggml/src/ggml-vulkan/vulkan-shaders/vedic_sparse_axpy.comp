@@ -1,0 +1,99 @@
+#version 450
+
+#extension GL_EXT_control_flow_attributes : enable
+#extension GL_EXT_shader_16bit_storage : require
+
+// Vilokanam Uniform-Warp Column-Strip Sparse AXPY Kernel (VQ2_S: 18B = 9 x uint16_t / 64 weights).
+// Indexed via uint16_t words so arbitrary subbuffer misalignment (even bytes) works on every GPU vendor.
+
+layout(local_size_x = 256, local_size_y = 1, local_size_z = 1) in;
+
+layout(push_constant) uniform parameter
+{
+    uint n_out;
+    uint n_in;
+    uint n_strips;
+    uint n_tok;
+    uint ne11;
+    uint ne12;
+    uint h_nb1;
+    uint h_nb2;
+    uint h_nb3;
+    uint d_nb1;
+    uint d_nb2;
+    uint d_nb3;
+    uint w_offset_u16;
+    uint h_offset;
+    uint d_offset;
+    float tau;
+} p;
+
+layout(binding = 0, std430) readonly  buffer W { uint16_t w_u16[]; };
+layout(binding = 1, std430) readonly  buffer H { float    data_h[]; };
+layout(binding = 2, std430) writeonly buffer D { float    data_d[]; };
+
+shared float sh_buf[256];
+
+void main() {
+    const uint hs  = gl_WorkGroupID.x;
+    const uint s   = hs >> 1u;
+    const uint sub = hs & 1u;
+    const uint tid = gl_LocalInvocationID.x;
+    if (s >= p.n_strips) {
+        return;
+    }
+
+    const uint warp_id   = tid >> 5u;
+    const uint lane32    = tid & 31u;
+    const uint lane16    = lane32 & 15u;
+    const uint shift     = (sub * 2u + (lane32 >> 4u)) * 2u;
+    const uint word_off  = 1u + (lane16 >> 1u);
+    const uint byte_sh   = (lane16 & 1u) * 8u;
+    const uint ne112     = p.ne11 * p.ne12;
+    const float tau      = p.tau;
+
+    for (uint tok = gl_WorkGroupID.y; tok < p.n_tok; tok += gl_NumWorkGroups.y) {
+        const uint i3  = tok / ne112;
+        const uint rem = tok - i3 * ne112;
+        const uint i2  = rem / p.ne11;
+        const uint i1  = rem - i2 * p.ne11;
+
+        const uint h_row_off = p.h_offset + i1 * p.h_nb1 + i2 * p.h_nb2 + i3 * p.h_nb3;
+        const uint d_row_off = p.d_offset + i1 * p.d_nb1 + i2 * p.d_nb2 + i3 * p.d_nb3;
+
+        float acc = 0.0f;
+
+        for (uint j_base = 0u; j_base < p.n_in; j_base += 256u) {
+            const uint j_load = j_base + tid;
+            sh_buf[tid] = (j_load < p.n_in) ? data_h[h_row_off + j_load] : 0.0f;
+            barrier();
+
+            const uint k_lim = min(256u, p.n_in - j_base);
+            for (uint k = warp_id; k < k_lim; k += 8u) {
+                const float hj = sh_buf[k];
+                // Uniform across all 32 lanes in this subgroup: skips entire W_col DRAM load!
+                if (tau > 0.0f ? (abs(hj) < tau) : (hj == 0.0f)) {
+                    continue;
+                }
+                const uint blk_u16 = p.w_offset_u16 + ((j_base + k) * p.n_strips + s) * 9u;
+                const float d = unpackHalf2x16(uint(w_u16[blk_u16])).x;
+                const uint qbyte = (uint(w_u16[blk_u16 + word_off]) >> byte_sh) & 0xFFu;
+                const uint code  = (qbyte >> shift) & 3u;
+                acc = fma(hj * d, float(2 * int(code) - 3), acc);
+            }
+            barrier();
+        }
+
+        sh_buf[tid] = acc;
+        barrier();
+
+        if (warp_id == 0u) {
+            const float sum01 = sh_buf[  0u + lane32] + sh_buf[ 32u + lane32];
+            const float sum23 = sh_buf[ 64u + lane32] + sh_buf[ 96u + lane32];
+            const float sum45 = sh_buf[128u + lane32] + sh_buf[160u + lane32];
+            const float sum67 = sh_buf[192u + lane32] + sh_buf[224u + lane32];
+            data_d[d_row_off + s * 64u + sub * 32u + lane32] = (sum01 + sum23) + (sum45 + sum67);
+        }
+        barrier();
+    }
+}

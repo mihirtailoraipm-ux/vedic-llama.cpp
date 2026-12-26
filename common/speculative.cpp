@@ -83,7 +83,8 @@ const std::map<std::string, common_speculative_type> common_speculative_type_fro
     {"ngram-map-k",    COMMON_SPECULATIVE_TYPE_NGRAM_MAP_K},
     {"ngram-map-k4v",  COMMON_SPECULATIVE_TYPE_NGRAM_MAP_K4V},
     {"ngram-mod",      COMMON_SPECULATIVE_TYPE_NGRAM_MOD},
-    {"ngram-cache",    COMMON_SPECULATIVE_TYPE_NGRAM_CACHE}
+    {"ngram-cache",    COMMON_SPECULATIVE_TYPE_NGRAM_CACHE},
+    {"vedic-self",     COMMON_SPECULATIVE_TYPE_VEDIC_SELF}
 };
 
 static std::string common_speculative_get_devices_str(const std::vector<ggml_backend_dev_t> & devices) {
@@ -3013,6 +3014,7 @@ std::string common_speculative_type_to_str(common_speculative_type type) {
         case COMMON_SPECULATIVE_TYPE_NGRAM_MAP_K4V:  return "ngram-map-k4v";
         case COMMON_SPECULATIVE_TYPE_NGRAM_MOD:      return "ngram-mod";
         case COMMON_SPECULATIVE_TYPE_NGRAM_CACHE:    return "ngram-cache";
+        case COMMON_SPECULATIVE_TYPE_VEDIC_SELF:     return "vedic-self";
         default:                                     return "unknown";
     }
 }
@@ -3115,6 +3117,9 @@ int32_t common_speculative_n_max(const common_params_speculative * spec) {
                 break;
             case COMMON_SPECULATIVE_TYPE_NGRAM_CACHE:
                 n_max = std::max(n_max, (int32_t) 8);
+                break;
+            case COMMON_SPECULATIVE_TYPE_VEDIC_SELF:
+                n_max = std::max(n_max, std::max(1, spec->vedic_k));
                 break;
             case COMMON_SPECULATIVE_TYPE_NONE:
             case COMMON_SPECULATIVE_TYPE_COUNT:
@@ -3373,6 +3378,230 @@ common_speculative_init_result_ptr common_speculative_init_from_params(common_pa
     return std::make_unique<common_speculative_init_result>(params, model_tgt, ctx_tgt);
 }
 
+// Lopanasthapanabhyam draft-free self-speculative implementation (runs directly on ctx_tgt with middle-layer skip masks + KV rollback)
+struct common_speculative_impl_vedic_self : public common_speculative_impl {
+    llama_context * ctx_tgt = nullptr;
+    int32_t         n_layer = 0;
+    float           min_acc = 0.45f;
+    bool            supported = false;
+
+    common_batch batch;
+    std::vector<uint8_t> skip_attn_mask;
+    std::vector<uint8_t> skip_ffn_mask;
+
+    std::vector<common_sampler_ptr>     smpls;
+    std::vector<common_params_sampling> smpls_cfg;
+
+    std::vector<float>    ema_acc;
+    std::vector<uint32_t> n_steps;
+    std::vector<uint32_t> last_draft_len;
+    std::vector<uint32_t> n_probe_wait;
+    std::vector<bool>     throttled;
+
+    common_speculative_impl_vedic_self(const common_params_speculative & params, uint32_t n_seq)
+        : common_speculative_impl(COMMON_SPECULATIVE_TYPE_VEDIC_SELF, n_seq, std::max(1, params.vedic_k))
+        , ctx_tgt(params.draft.ctx_tgt)
+        , min_acc(params.vedic_min_acc)
+    {
+        if (!ctx_tgt) {
+            throw std::runtime_error("vedic-self speculative decoding requires target context (ctx_tgt)");
+        }
+        const llama_model * model = llama_get_model(ctx_tgt);
+        n_layer   = llama_model_n_layer(model);
+        supported = !llama_model_is_recurrent(model) && !llama_model_is_hybrid(model);
+
+        skip_attn_mask.assign((size_t)n_layer, 0);
+        skip_ffn_mask.assign((size_t)n_layer, 0);
+        const float eff_skip = llama_vedic_spec_build_masks(
+            model, params.vedic_skip, skip_attn_mask.data(), skip_ffn_mask.data(), n_layer);
+
+        batch = common_batch(ctx_tgt);
+        smpls.resize(n_seq);
+        for (auto & smpl : smpls) {
+            common_params_sampling sp;
+            sp.no_perf  = false;
+            sp.top_k    = 10;
+            sp.samplers = { COMMON_SAMPLER_TYPE_TOP_K };
+            smpl.reset(common_sampler_init(model, sp));
+        }
+
+        ema_acc.assign(n_seq, 1.0f);
+        n_steps.assign(n_seq, 0u);
+        last_draft_len.assign(n_seq, 0u);
+        n_probe_wait.assign(n_seq, 0u);
+        throttled.assign(n_seq, false);
+
+        SPC_INF("initialized 'vedic-self' (Lopanasthapanabhyam): k_max=%d, skip_ratio=%.2f, min_acc=%.2f, supported=%d\n",
+                this->n_max, (double)eff_skip, (double)min_acc, (int)supported);
+    }
+
+    void begin(llama_seq_id seq_id, const llama_tokens & /*prompt*/) override {
+        if (seq_id >= 0 && (size_t)seq_id < ema_acc.size()) {
+            ema_acc[(size_t)seq_id]        = 1.0f;
+            n_steps[(size_t)seq_id]        = 0u;
+            last_draft_len[(size_t)seq_id] = 0u;
+            n_probe_wait[(size_t)seq_id]   = 0u;
+            throttled[(size_t)seq_id]      = false;
+        }
+    }
+
+    bool process(const common_batch & /*batch*/) override {
+        return true;
+    }
+
+    void draft(common_speculative_draft_params_vec & dparams) override {
+        if (!supported || !ctx_tgt) {
+            return;
+        }
+
+        const int32_t n_ctx = (int32_t)llama_n_ctx(ctx_tgt);
+        std::vector<bool>    active(n_seq, false);
+        std::vector<int32_t> seq_k_lim(n_seq, 0);
+        int n_active = 0;
+
+        batch.clear();
+        for (llama_seq_id s = 0; s < (llama_seq_id)n_seq; ++s) {
+            auto & dp = dparams.at(s);
+            last_draft_len[(size_t)s] = 0u;
+            if (!dp.drafting) {
+                continue;
+            }
+            bool probe = false;
+            if (throttled[(size_t)s]) {
+                if (min_acc > 0.0f && ++n_probe_wait[(size_t)s] >= 32u) {
+                    n_probe_wait[(size_t)s] = 0u;
+                    probe = true;
+                } else {
+                    continue;
+                }
+            }
+            int32_t k_lim = this->n_max;
+            if (dp.n_max > 0) {
+                k_lim = std::min(k_lim, dp.n_max);
+            }
+            if (probe) {
+                k_lim = std::min<int32_t>(k_lim, 2);
+            } else if (k_lim > 2) {
+                if (ema_acc[(size_t)s] < 0.55f) {
+                    k_lim = std::min<int32_t>(k_lim, 2);
+                } else if (ema_acc[(size_t)s] < 0.72f) {
+                    k_lim = std::min<int32_t>(k_lim, 3);
+                }
+            }
+            if ((int32_t)dp.pos0 + k_lim >= n_ctx - 1) {
+                k_lim = std::max<int32_t>(0, n_ctx - 2 - (int32_t)dp.pos0);
+            }
+            if (k_lim <= 0) {
+                continue;
+            }
+
+            if (dp.result_q) {
+                dp.result_q->clear();
+                spec_retune(smpls, smpls_cfg, llama_get_model(ctx_tgt), s, dp.temp, dp.seed);
+            }
+            common_sampler_reset(smpls[s].get());
+
+            active[(size_t)s]    = true;
+            seq_k_lim[(size_t)s] = k_lim;
+            batch.add(dp.id_last, dp.pos0, s, true);
+            ++n_active;
+        }
+
+        if (n_active == 0) {
+            return;
+        }
+
+        const std::vector<bool> touched = active;
+        struct mask_rollback_guard {
+            llama_context            * ctx;
+            const std::vector<bool>  & touched;
+            const common_speculative_draft_params_vec & dparams;
+            ~mask_rollback_guard() {
+                llama_memory_t mem = llama_get_memory(ctx);
+                for (size_t s = 0; s < touched.size(); ++s) {
+                    if (touched[s]) {
+                        llama_memory_seq_rm(mem, (llama_seq_id)s, dparams[s].pos0, -1);
+                    }
+                }
+                llama_set_vedic_skip_layer_masks(ctx, nullptr, nullptr, 0);
+            }
+        } guard{ ctx_tgt, touched, dparams };
+
+        llama_set_vedic_skip_layer_masks(
+            ctx_tgt,
+            (const bool *)skip_attn_mask.data(),
+            (const bool *)skip_ffn_mask.data(),
+            n_layer);
+
+        if (llama_process(ctx_tgt, LLAMA_PROCESS_TYPE_DECODE, batch.get()) != 0) {
+            return;
+        }
+
+        int32_t step = 0;
+        while (n_active > 0) {
+            int i_batch = 0;
+            batch.clear();
+
+            for (llama_seq_id s = 0; s < (llama_seq_id)n_seq; ++s) {
+                if (!active[(size_t)s]) {
+                    continue;
+                }
+                auto & dp   = dparams.at(s);
+                auto * smpl = smpls[s].get();
+
+                const llama_token id_sampled = common_sampler_sample(smpl, ctx_tgt, i_batch, true);
+                ++i_batch;
+
+                const auto * cur_p = common_sampler_get_candidates(smpl, true);
+                const llama_token id = dp.result_q ? id_sampled : cur_p->data[0].id;
+                const float top_p    = cur_p->size > 0 ? cur_p->data[0].p : 0.0f;
+
+                common_sampler_accept(smpl, id, true);
+                dp.result->push_back(id);
+                if (dp.result_q) {
+                    dp.result_q->emplace_back(cur_p->data, cur_p->data + cur_p->size);
+                }
+                last_draft_len[(size_t)s] = (uint32_t)dp.result->size();
+
+                // Vilokanam confidence early-exit or draft limit reached
+                if ((int32_t)dp.result->size() >= seq_k_lim[(size_t)s] || top_p < 0.52f) {
+                    active[(size_t)s] = false;
+                    --n_active;
+                    continue;
+                }
+
+                batch.add(id, dp.pos0 + step + 1, s, true);
+            }
+
+            if (batch.size() == 0) {
+                break;
+            }
+            if (llama_process(ctx_tgt, LLAMA_PROCESS_TYPE_DECODE, batch.get()) != 0) {
+                break;
+            }
+            ++step;
+        }
+    }
+
+    void accept(llama_seq_id seq_id, uint16_t n_accepted, bool is_other) override {
+        if (is_other || seq_id < 0 || (size_t)seq_id >= ema_acc.size()) {
+            return;
+        }
+        const uint32_t drafted = std::max<uint32_t>(1u, last_draft_len[(size_t)seq_id]);
+        const float rate = std::min(1.0f, (float)n_accepted / (float)drafted);
+        ema_acc[(size_t)seq_id] = 0.88f * ema_acc[(size_t)seq_id] + 0.12f * rate;
+        ++n_steps[(size_t)seq_id];
+        if (throttled[(size_t)seq_id]) {
+            if (rate >= min_acc) {
+                throttled[(size_t)seq_id] = false;
+                ema_acc[(size_t)seq_id]   = std::fmax(ema_acc[(size_t)seq_id], rate);
+            }
+        } else if (min_acc > 0.0f && n_steps[(size_t)seq_id] >= 16u && ema_acc[(size_t)seq_id] < min_acc) {
+            throttled[(size_t)seq_id] = true;
+        }
+    }
+};
+
 common_speculative_output_limits common_speculative_get_output_limits(
         int32_t n_batch, int32_t n_parallel, int32_t n_draft) {
     const int64_t per_seq = 1 + (int64_t) std::max(0, n_draft);
@@ -3407,10 +3636,11 @@ common_speculative * common_speculative_init(common_params_speculative & params,
         };
 
         // when adding a new type - update here the logic above
-        static_assert(COMMON_SPECULATIVE_TYPE_COUNT == 13);
+        static_assert(COMMON_SPECULATIVE_TYPE_COUNT == 14);
 
         // this list here defines the priority of the speculators
         // the one with highest priority are listed first
+        add_config_if_enabled(COMMON_SPECULATIVE_TYPE_VEDIC_SELF, params.draft.ctx_tgt != nullptr);
         add_config_if_enabled(COMMON_SPECULATIVE_TYPE_NGRAM_SIMPLE);
         add_config_if_enabled(COMMON_SPECULATIVE_TYPE_NGRAM_MAP_K);
         add_config_if_enabled(COMMON_SPECULATIVE_TYPE_NGRAM_MAP_K4V);
@@ -3522,6 +3752,10 @@ common_speculative * common_speculative_init(common_params_speculative & params,
                 impls.push_back(create_state_ngram_cache(config, n_seq));
                 break;
             }
+            case COMMON_SPECULATIVE_TYPE_VEDIC_SELF: {
+                impls.push_back(std::make_unique<common_speculative_impl_vedic_self>(config.params, n_seq));
+                break;
+            }
             default:
                 break;
         }
@@ -3541,6 +3775,7 @@ common_speculative * common_speculative_init(common_params_speculative & params,
             case COMMON_SPECULATIVE_TYPE_NGRAM_MAP_K4V:
             case COMMON_SPECULATIVE_TYPE_NGRAM_MOD:
             case COMMON_SPECULATIVE_TYPE_NGRAM_CACHE:
+            case COMMON_SPECULATIVE_TYPE_VEDIC_SELF:
                 return false;
             default:
                 return true;

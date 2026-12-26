@@ -855,6 +855,9 @@ void dequantize_tq2_0(device const block_tq2_0 * xb, short il, thread type4x4 & 
 #ifndef QK_VEDIC
 #define QK_VEDIC 256
 #endif
+#ifndef QK_VQ2_S
+#define QK_VQ2_S 64
+#endif
 
 typedef struct {
     half    d;
@@ -886,6 +889,18 @@ typedef struct {
     uint8_t qs_hi[32];
 } block_vq3_h;
 static_assert(sizeof(block_vq3_h) == 116, "wrong block_vq3_h size");
+
+typedef struct {
+    float   d;
+    uint8_t qs[52];
+} block_vtq1_5_h;
+static_assert(sizeof(block_vtq1_5_h) == 56, "wrong block_vtq1_5_h size");
+
+typedef struct {
+    half    d;
+    uint8_t qs[16];
+} block_vq2_s_col;
+static_assert(sizeof(block_vq2_s_col) == 18, "wrong block_vq2_s_col size");
 
 template <typename type4x4>
 void dequantize_kv_nq4_h(device const block_kv_nq4_h * xb, short il, thread type4x4 & reg) {
@@ -957,6 +972,25 @@ void dequantize_vq3_h(device const block_vq3_h * xb, short il, thread type4x4 & 
     for (short lane = 0; lane < 16; ++lane) {
         const uint8_t q = ((qlo[lane] >> sh) & 3u) | (((qhi[lane] >> bit) & 1u) << 2);
         reg_f[lane >> 2][lane & 3] = fma(dl, (float) q, -ml);
+    }
+
+    reg = (type4x4) reg_f;
+}
+
+template <typename type4x4>
+void dequantize_vtq1_5_h(device const block_vtq1_5_h * xb, short il, thread type4x4 & reg) {
+    const float d = xb->d;
+    const short base_idx = il * 16;
+
+    float4x4 reg_f;
+    constexpr ushort pow3[5] = { 1, 3, 9, 27, 81 };
+    for (short lane = 0; lane < 16; ++lane) {
+        const short idx = base_idx + lane;
+        const short b   = idx / 5;
+        const short p   = idx - b * 5;
+        const ushort raw = xb->qs[b] < 243u ? (ushort) xb->qs[b] : (ushort) 121u;
+        const int trit = (int)((raw / pow3[p]) % 3u) - 1;
+        reg_f[lane >> 2][lane & 3] = d * (float) trit;
     }
 
     reg = (type4x4) reg_f;

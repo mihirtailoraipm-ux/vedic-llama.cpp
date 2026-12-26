@@ -1,0 +1,129 @@
+#version 450
+
+#extension GL_EXT_control_flow_attributes : enable
+#extension GL_EXT_shader_16bit_storage : require
+
+// Vedic Orthogonal Block-FWHT (Sankalana-Vyavakalanabhyam) with SplitMix64 Rademacher Signs.
+// Uses pure 32-bit uvec2 (uaddCarry + umulExtended) so zero shaderInt64 hardware feature is required,
+// running identically on Android Adreno/Mali, Intel iGPUs, AMD APUs, NVIDIA, Apple MoltenVK, and Mesa lavapipe!
+
+layout(local_size_x = 256, local_size_y = 1, local_size_z = 1) in;
+
+layout(push_constant) uniform parameter
+{
+    uint ne00;
+    uint ne01;
+    uint ne02;
+    uint n_rows;
+    uint s_nb1;
+    uint s_nb2;
+    uint s_nb3;
+    uint d_nb1;
+    uint d_nb2;
+    uint d_nb3;
+    uint src_offset;
+    uint dst_offset;
+    uint block_size;
+    uint inverse;
+    uint has_seed;
+    uint base_state_lo;
+    uint base_state_hi;
+} p;
+
+layout(binding = 0, std430) readonly  buffer A { A_TYPE data_a[]; };
+layout(binding = 1, std430) writeonly buffer D { D_TYPE data_d[]; };
+
+shared float shmem[512];
+
+uvec2 vedic_u64_add(uvec2 a, uvec2 b) {
+    uint carry = 0u;
+    uint lo = uaddCarry(a.x, b.x, carry);
+    return uvec2(lo, a.y + b.y + carry);
+}
+
+uvec2 vedic_u64_mul(uvec2 a, uvec2 b) {
+    uint hi_lo = 0u;
+    uint lo_lo = 0u;
+    umulExtended(a.x, b.x, hi_lo, lo_lo);
+    return uvec2(lo_lo, hi_lo + a.x * b.y + a.y * b.x);
+}
+
+uvec2 vedic_u64_shr(uvec2 a, uint s) {
+    return uvec2((a.x >> s) | (a.y << (32u - s)), a.y >> s);
+}
+
+uvec2 vedic_splitmix64_mix(uvec2 z) {
+    z = vedic_u64_mul(z ^ vedic_u64_shr(z, 30u), uvec2(0x1CE4E5B9u, 0xBF58476Du));
+    z = vedic_u64_mul(z ^ vedic_u64_shr(z, 27u), uvec2(0x133111EBu, 0x94D049BBu));
+    return z ^ vedic_u64_shr(z, 31u);
+}
+
+float vedic_sign(uvec2 base_state, uint blk_idx, uint words_per_blk, uint elem_in_blk) {
+    const uint word_idx_lo = blk_idx * words_per_blk + (elem_in_blk >> 6u) + 1u;
+    const uvec2 step_mul = vedic_u64_mul(uvec2(word_idx_lo, 0u), uvec2(0x7F4A7C15u, 0x9E3779B9u));
+    const uvec2 bits = vedic_splitmix64_mix(vedic_u64_add(base_state, step_mul));
+    const uint bit_idx = elem_in_blk & 63u;
+    const uint w = (bit_idx < 32u) ? bits.x : bits.y;
+    return (((w >> (bit_idx & 31u)) & 1u) != 0u) ? 1.0f : -1.0f;
+}
+
+void main() {
+    const uint B      = p.block_size;
+    const uint half_B = B >> 1u;
+    const uint tid    = gl_LocalInvocationID.x;
+    const uint blk_idx = gl_WorkGroupID.x;
+
+    const uint base_off = blk_idx * B;
+    const uint e0 = tid;
+    const uint e1 = tid + half_B;
+    const uint words_per_blk = (B + 63u) >> 6u;
+    const uvec2 base_state = uvec2(p.base_state_lo, p.base_state_hi);
+    const float scale = inversesqrt(float(B));
+    const uint ne012 = p.ne01 * p.ne02;
+
+    for (uint row = gl_WorkGroupID.y; row < p.n_rows; row += gl_NumWorkGroups.y) {
+        const uint i3  = row / ne012;
+        const uint rem = row - i3 * ne012;
+        const uint i2  = rem / p.ne01;
+        const uint i1  = rem - i2 * p.ne01;
+
+        const uint s_row_off = p.src_offset + i1 * p.s_nb1 + i2 * p.s_nb2 + i3 * p.s_nb3;
+        const uint d_row_off = p.dst_offset + i1 * p.d_nb1 + i2 * p.d_nb2 + i3 * p.d_nb3;
+
+        if (tid < half_B) {
+            float v0 = float(data_a[s_row_off + base_off + e0]);
+            float v1 = float(data_a[s_row_off + base_off + e1]);
+            if (p.has_seed != 0u && p.inverse == 0u) {
+                v0 *= vedic_sign(base_state, blk_idx, words_per_blk, e0);
+                v1 *= vedic_sign(base_state, blk_idx, words_per_blk, e1);
+            }
+            shmem[e0] = v0;
+            shmem[e1] = v1;
+        }
+        barrier();
+
+        for (uint h = 1u; h < B; h <<= 1u) {
+            if (tid < half_B) {
+                const uint mask = h - 1u;
+                const uint j    = ((tid & ~mask) << 1u) | (tid & mask);
+                const float u = shmem[j];
+                const float v = shmem[j + h];
+                shmem[j]     = u + v;
+                shmem[j + h] = u - v;
+            }
+            barrier();
+        }
+
+        if (tid < half_B) {
+            float o0 = shmem[e0] * scale;
+            float o1 = shmem[e1] * scale;
+            if (p.has_seed != 0u && p.inverse != 0u) {
+                o0 *= vedic_sign(base_state, blk_idx, words_per_blk, e0);
+                o1 *= vedic_sign(base_state, blk_idx, words_per_blk, e1);
+            }
+            data_d[d_row_off + base_off + e0] = D_TYPE(o0);
+            data_d[d_row_off + base_off + e1] = D_TYPE(o1);
+        }
+        barrier();
+    }
+}

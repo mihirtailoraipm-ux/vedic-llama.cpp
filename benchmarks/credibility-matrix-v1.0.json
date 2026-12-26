@@ -1063,5 +1063,500 @@
       "imatrix_source": "none",
       "source_weights": "Llama-3.3-70B-Instruct-Q6_K (53.91 GiB)"
     }
+  },
+  "release": "vedic-v1.0.0",
+  "v1_0_universal_upgrades_verification": {
+    "qwen2.5-7b-instruct-v1.0": {
+      "variants": {
+        "Stock Q4_K_M": {
+          "size_gib": 4.361,
+          "ppl": 6.2372,
+          "ppl_err": 0.1777,
+          "has_unknown_type_warn": false,
+          "peak_rss_gib": 5.196,
+          "metal_pp512": 401.06,
+          "metal_tg128": 49.09,
+          "cpu_pp128": 109.04,
+          "cpu_tg64": 43.2
+        },
+        "Vedic laptop-8gb": {
+          "size_gib": 2.714,
+          "ppl": 7.7317,
+          "ppl_err": 0.22707,
+          "has_unknown_type_warn": false,
+          "peak_rss_gib": 3.576,
+          "metal_pp512": 391.87,
+          "metal_tg128": 53.15,
+          "cpu_pp128": 102.93,
+          "cpu_tg64": 34.28
+        },
+        "Vedic laptop-8gb + postnorm": {
+          "size_gib": 2.714,
+          "ppl": 8.3836,
+          "ppl_err": 0.2508,
+          "has_unknown_type_warn": false,
+          "peak_rss_gib": 3.617
+        }
+      },
+      "kv_cache": {
+        "Q4_K_M + KV f16": {
+          "ctk": "f16",
+          "ctv": "f16",
+          "peak_rss_gib": 5.268,
+          "time_s": 48.06,
+          "ppl": 5.3738,
+          "ppl_err": 0.14032,
+          "has_unknown_type_warn": false
+        },
+        "Q4_K_M + KV q4_0": {
+          "ctk": "q4_0",
+          "ctv": "q4_0",
+          "peak_rss_gib": 5.191,
+          "time_s": 48.41,
+          "ppl": 2493.2056,
+          "ppl_err": 115.06141,
+          "has_unknown_type_warn": false
+        },
+        "Q4_K_M + KV kv_nq4_h": {
+          "ctk": "kv_nq4_h",
+          "ctv": "kv_nq4_h",
+          "peak_rss_gib": 5.215,
+          "time_s": 58.68,
+          "ppl": 5.4153,
+          "ppl_err": 0.14146,
+          "has_unknown_type_warn": false,
+          "kv_guard_triggered": false
+        },
+        "Q4_K_M + KV kv_nq2_h": {
+          "ctk": "kv_nq2_h",
+          "ctv": "kv_nq2_h",
+          "peak_rss_gib": 5.207,
+          "time_s": 61.58,
+          "ppl": 5.6657,
+          "ppl_err": 0.14459,
+          "has_unknown_type_warn": false,
+          "kv_guard_triggered": false
+        },
+        "laptop-8gb + kv_nq4_h": {
+          "ctk": "kv_nq4_h",
+          "ctv": "kv_nq4_h",
+          "peak_rss_gib": 3.541,
+          "time_s": 47.92,
+          "ppl": 13774.3002,
+          "ppl_err": 630.56845,
+          "has_unknown_type_warn": false
+        }
+      },
+      "self_spec": {
+        "metal_ngl99": {
+          "ngl": 99,
+          "rc_std": 0,
+          "rc_spec": 0,
+          "exact_greedy_match": true,
+          "output_chars": 575,
+          "std_tps": 51.68,
+          "spec_tps": null,
+          "speedup_x": null,
+          "std_perf": {
+            "eval_ms": 3076.85,
+            "eval_runs": 159,
+            "eval_tps": 51.68,
+            "graph_realloc_same": 0,
+            "graph_realloc_changed": 0
+          },
+          "spec_perf": {
+            "eval_ms": 1946.25,
+            "eval_runs": 145,
+            "eval_tps": 74.5,
+            "graph_realloc_same": 0,
+            "graph_realloc_changed": 0
+          }
+        },
+        "cpu_ngl0": {
+          "ngl": 0,
+          "rc_std": 0,
+          "rc_spec": 0,
+          "exact_greedy_match": false,
+          "output_chars": 607,
+          "std_tps": 30.67,
+          "spec_tps": null,
+          "speedup_x": null,
+          "std_perf": {
+            "eval_ms": 5184.91,
+            "eval_runs": 159,
+            "eval_tps": 30.67,
+            "graph_realloc_same": 0,
+            "graph_realloc_changed": 0
+          },
+          "spec_perf": {
+            "eval_ms": 2853.81,
+            "eval_runs": 149,
+            "eval_tps": 52.21,
+            "graph_realloc_same": 0,
+            "graph_realloc_changed": 132
+          }
+        },
+        "metal_ngl99_q4km": {
+          "ngl": 99,
+          "rc_std": 0,
+          "rc_spec": 0,
+          "exact_greedy_match": true,
+          "output_chars": 610,
+          "std_tps": 48.7,
+          "spec_tps": 35.44,
+          "speedup_x": 0.728,
+          "std_perf": {
+            "eval_ms": 3265.03,
+            "eval_runs": 159,
+            "eval_tps": 48.7,
+            "graph_realloc_same": 0,
+            "graph_realloc_changed": 0
+          },
+          "spec_perf": {
+            "eval_ms": 2623.5,
+            "eval_runs": 163,
+            "eval_tps": 62.13,
+            "spec_wall_ms": 4515.06,
+            "spec_tokens": 160,
+            "spec_tps": 35.44,
+            "spec_accepted": 64,
+            "spec_drafted": 116,
+            "spec_accept_pct": 55.2,
+            "spec_steps": 95,
+            "spec_throttled": "no",
+            "graph_realloc_same": 0,
+            "graph_realloc_changed": 0
+          }
+        },
+        "cpu_ngl0_q4km": {
+          "ngl": 0,
+          "rc_std": 0,
+          "rc_spec": 0,
+          "exact_greedy_match": false,
+          "output_chars": 609,
+          "std_tps": 40.92,
+          "spec_tps": 22.14,
+          "speedup_x": 0.541,
+          "std_perf": {
+            "eval_ms": 3885.97,
+            "eval_runs": 159,
+            "eval_tps": 40.92,
+            "graph_realloc_same": 0,
+            "graph_realloc_changed": 0
+          },
+          "spec_perf": {
+            "eval_ms": 2534.63,
+            "eval_runs": 158,
+            "eval_tps": 62.34,
+            "spec_wall_ms": 7228.2,
+            "spec_tokens": 160,
+            "spec_tps": 22.14,
+            "spec_accepted": 89,
+            "spec_drafted": 158,
+            "spec_accept_pct": 56.3,
+            "spec_steps": 70,
+            "spec_throttled": "no",
+            "graph_realloc_same": 0,
+            "graph_realloc_changed": 140
+          }
+        }
+      }
+    },
+    "llama-3.2-3b-instruct-v1.0": {
+      "variants": {
+        "Stock Q4_K_M": {
+          "size_gib": 1.881,
+          "ppl": 10.4972,
+          "ppl_err": 0.31637,
+          "has_unknown_type_warn": false,
+          "peak_rss_gib": 2.784,
+          "metal_pp512": 893.43,
+          "metal_tg128": 95.32,
+          "cpu_pp128": 226.34,
+          "cpu_tg64": 83.05
+        },
+        "Stock Q2_K": {
+          "size_gib": 1.27,
+          "ppl": 14.5317,
+          "ppl_err": 0.45898,
+          "has_unknown_type_warn": false,
+          "peak_rss_gib": 2.187,
+          "metal_pp512": 854.97,
+          "metal_tg128": 81.46,
+          "cpu_pp128": 178.44,
+          "cpu_tg64": 63.67
+        },
+        "Vedic laptop-8gb": {
+          "size_gib": 1.133,
+          "ppl": 14.0498,
+          "ppl_err": 0.4286,
+          "has_unknown_type_warn": false,
+          "peak_rss_gib": 2.065,
+          "metal_pp512": 874.36,
+          "metal_tg128": 99.15,
+          "cpu_pp128": 117.15,
+          "cpu_tg64": 61.98
+        },
+        "Vedic laptop-8gb + postnorm": {
+          "size_gib": 1.133,
+          "ppl": 15.1267,
+          "ppl_err": 0.46059,
+          "has_unknown_type_warn": false,
+          "peak_rss_gib": 2.066,
+          "metal_pp512": 857.98,
+          "metal_tg128": 97.74,
+          "cpu_pp128": 164.9,
+          "cpu_tg64": 59.16
+        },
+        "Vedic laptop-16gb": {
+          "size_gib": 1.241,
+          "ppl": 12.9691,
+          "ppl_err": 0.39536,
+          "has_unknown_type_warn": false,
+          "peak_rss_gib": 2.17,
+          "metal_pp512": 857.63,
+          "metal_tg128": 98.96,
+          "cpu_pp128": 162.51,
+          "cpu_tg64": 63.95
+        },
+        "Vedic laptop-16gb + sparse 40% (Metal VQ2_S)": {
+          "size_gib": 1.148,
+          "ppl": 17.2963,
+          "ppl_err": 0.53649,
+          "has_unknown_type_warn": false,
+          "peak_rss_gib": 2.116,
+          "metal_pp512": 209.83,
+          "metal_tg128": 35.34,
+          "cpu_pp128": 123.15,
+          "cpu_tg64": 54.83
+        }
+      },
+      "self_spec": {
+        "metal_ngl99": {
+          "ngl": 99,
+          "rc_std": 0,
+          "rc_spec": 0,
+          "exact_greedy_match": true,
+          "output_chars": 608,
+          "std_tps": 101.0,
+          "spec_tps": 77.61,
+          "speedup_x": 0.768,
+          "std_perf": {
+            "eval_ms": 1574.3,
+            "eval_runs": 159,
+            "eval_tps": 101.0,
+            "graph_realloc_same": 0,
+            "graph_realloc_changed": 0
+          },
+          "spec_perf": {
+            "eval_ms": 1501.95,
+            "eval_runs": 166,
+            "eval_tps": 110.52,
+            "spec_wall_ms": 2061.62,
+            "spec_tokens": 160,
+            "spec_tps": 77.61,
+            "spec_accepted": 6,
+            "spec_drafted": 44,
+            "spec_accept_pct": 13.6,
+            "spec_steps": 153,
+            "spec_throttled": "yes",
+            "graph_realloc_same": 0,
+            "graph_realloc_changed": 0
+          }
+        },
+        "cpu_ngl0": {
+          "ngl": 0,
+          "rc_std": 0,
+          "rc_spec": 0,
+          "exact_greedy_match": false,
+          "output_chars": 496,
+          "std_tps": 68.54,
+          "spec_tps": 45.71,
+          "speedup_x": 0.667,
+          "std_perf": {
+            "eval_ms": 2319.77,
+            "eval_runs": 159,
+            "eval_tps": 68.54,
+            "graph_realloc_same": 0,
+            "graph_realloc_changed": 0
+          },
+          "spec_perf": {
+            "eval_ms": 2278.4,
+            "eval_runs": 165,
+            "eval_tps": 72.42,
+            "spec_wall_ms": 3500.28,
+            "spec_tokens": 160,
+            "spec_tps": 45.71,
+            "spec_accepted": 3,
+            "spec_drafted": 29,
+            "spec_accept_pct": 10.3,
+            "spec_steps": 156,
+            "spec_throttled": "yes",
+            "graph_realloc_same": 0,
+            "graph_realloc_changed": 40
+          }
+        }
+      }
+    },
+    "final_4upgrades_verified": {
+      "llama3b_upgrades": {
+        "Vedic laptop-8gb + postnorm (B=16)": {
+          "size_gib": 1.133,
+          "ppl": 15.432,
+          "ppl_err": 0.4753,
+          "has_unknown_type_warn": false,
+          "metal_pp_tps": 846.19,
+          "metal_pp_std": 0.89,
+          "metal_tg_tps": 98.4,
+          "metal_tg_std": 0.27
+        },
+        "Vedic laptop-8gb": {
+          "cpu_pp128": 164.09,
+          "cpu_tg64": 61.44
+        },
+        "Vedic laptop-16gb": {
+          "cpu_pp128": 157.75,
+          "cpu_tg64": 61.53
+        },
+        "Vedic laptop-16gb + sparse 40% (8-warp VQ2_S)": {
+          "size_gib": 1.148,
+          "metal_pp512": 211.28,
+          "metal_tg128": 33.7,
+          "ppl": 16.7868,
+          "ppl_err": 1.02972,
+          "has_unknown_type_warn": false
+        },
+        "self_spec_metal_ngl99": {
+          "ngl": 99,
+          "rc_std": 0,
+          "rc_spec": 0,
+          "exact_greedy_match": true,
+          "output_chars": 608,
+          "std_tps": 101.81,
+          "spec_tps": 92.13,
+          "speedup_x": 0.905,
+          "std_perf": {
+            "eval_ms": 1561.68,
+            "eval_runs": 159,
+            "eval_tps": 101.81,
+            "graph_realloc_same": 0,
+            "graph_realloc_changed": 0
+          },
+          "spec_perf": {
+            "eval_ms": 1535.14,
+            "eval_runs": 161,
+            "eval_tps": 104.88,
+            "spec_wall_ms": 1736.72,
+            "spec_tokens": 160,
+            "spec_tps": 92.13,
+            "spec_accepted": 2,
+            "spec_drafted": 15,
+            "spec_accept_pct": 13.3,
+            "spec_steps": 157,
+            "spec_throttled": "yes",
+            "graph_realloc_same": 0,
+            "graph_realloc_changed": 0
+          }
+        },
+        "self_spec_cpu_ngl0": {
+          "ngl": 0,
+          "rc_std": 0,
+          "rc_spec": 0,
+          "exact_greedy_match": false,
+          "output_chars": 496,
+          "std_tps": 66.8,
+          "spec_tps": 51.72,
+          "speedup_x": 0.774,
+          "std_perf": {
+            "eval_ms": 2380.32,
+            "eval_runs": 159,
+            "eval_tps": 66.8,
+            "graph_realloc_same": 0,
+            "graph_realloc_changed": 0
+          },
+          "spec_perf": {
+            "eval_ms": 2286.28,
+            "eval_runs": 159,
+            "eval_tps": 69.55,
+            "spec_wall_ms": 3093.82,
+            "spec_tokens": 160,
+            "spec_tps": 51.72,
+            "spec_accepted": 1,
+            "spec_drafted": 9,
+            "spec_accept_pct": 11.1,
+            "spec_steps": 158,
+            "spec_throttled": "yes",
+            "graph_realloc_same": 0,
+            "graph_realloc_changed": 0
+          }
+        }
+      },
+      "qwen7b_self_spec_upgrade": {
+        "metal_ngl99_q4km": {
+          "ngl": 99,
+          "rc_std": 0,
+          "rc_spec": 0,
+          "exact_greedy_match": true,
+          "output_chars": 610,
+          "std_tps": 49.28,
+          "spec_tps": 39.68,
+          "speedup_x": 0.805,
+          "std_perf": {
+            "eval_ms": 3226.33,
+            "eval_runs": 159,
+            "eval_tps": 49.28,
+            "graph_realloc_same": 0,
+            "graph_realloc_changed": 0
+          },
+          "spec_perf": {
+            "eval_ms": 2963.99,
+            "eval_runs": 165,
+            "eval_tps": 55.67,
+            "spec_wall_ms": 4032.35,
+            "spec_tokens": 160,
+            "spec_tps": 39.68,
+            "spec_accepted": 26,
+            "spec_drafted": 61,
+            "spec_accept_pct": 42.6,
+            "spec_steps": 133,
+            "spec_throttled": "no",
+            "graph_realloc_same": 0,
+            "graph_realloc_changed": 0
+          }
+        },
+        "cpu_ngl0_q4km": {
+          "ngl": 0,
+          "rc_std": 0,
+          "rc_spec": 0,
+          "exact_greedy_match": false,
+          "output_chars": 609,
+          "std_tps": 42.76,
+          "spec_tps": 26.69,
+          "speedup_x": 0.624,
+          "std_perf": {
+            "eval_ms": 3718.49,
+            "eval_runs": 159,
+            "eval_tps": 42.76,
+            "graph_realloc_same": 0,
+            "graph_realloc_changed": 0
+          },
+          "spec_perf": {
+            "eval_ms": 3064.17,
+            "eval_runs": 167,
+            "eval_tps": 54.5,
+            "spec_wall_ms": 5994.63,
+            "spec_tokens": 160,
+            "spec_tps": 26.69,
+            "spec_accepted": 48,
+            "spec_drafted": 103,
+            "spec_accept_pct": 46.6,
+            "spec_steps": 111,
+            "spec_throttled": "no",
+            "graph_realloc_same": 0,
+            "graph_realloc_changed": 0
+          }
+        }
+      }
+    }
   }
 }

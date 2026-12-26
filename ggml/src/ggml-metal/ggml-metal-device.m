@@ -1547,7 +1547,6 @@ static bool ggml_metal_supports_mul_mat_op(
         bool mm_path) {
     if (!has_simdgroup_reduction ||
         op->src[0]->type == GGML_TYPE_PTQ1_0 ||
-        op->src[0]->type == GGML_TYPE_VTQ1_5_H ||
         op->src[0]->type == GGML_TYPE_VQ2_S ||
         op->src[0]->type == GGML_TYPE_VEDIC_LUT) {
         return false;
@@ -1640,6 +1639,7 @@ static bool ggml_metal_supports_cpy_type(enum ggml_type tsrc, enum ggml_type tds
         case GGML_TYPE_NVFP4:
         case GGML_TYPE_VQ2_H:
         case GGML_TYPE_VQ3_H:
+        case GGML_TYPE_VTQ1_5_H:
         case GGML_TYPE_KV_NQ4_H:
         case GGML_TYPE_KV_NQ2_H:
             switch (tdst) {
@@ -1845,6 +1845,16 @@ bool ggml_metal_device_supports_op(ggml_metal_device_t dev, const struct ggml_te
                        block_size >= 2 && block_size <= 512 &&
                        ((block_size & (block_size - 1)) == 0) &&
                        (op->src[0]->ne[0] % block_size == 0);
+            }
+        case GGML_OP_VEDIC_SPARSE_AXPY:
+            {
+                return op->src[0]->type == GGML_TYPE_VQ2_S &&
+                       op->src[1]->type == GGML_TYPE_F32 &&
+                       op->type == GGML_TYPE_F32 &&
+                       ggml_is_contiguous(op->src[0]) &&
+                       ggml_is_contiguous_rows(op->src[1]) &&
+                       ggml_is_contiguous_rows(op) &&
+                       (op->src[0]->ne[0] % 64 == 0);
             }
         case GGML_OP_GROUP_NORM:
             return has_simdgroup_reduction &&
@@ -2131,7 +2141,6 @@ bool ggml_metal_device_supports_op(ggml_metal_device_t dev, const struct ggml_te
         case GGML_OP_GET_ROWS:
             return op->src[0]->type != GGML_TYPE_TQ1_0 &&
                    op->src[0]->type != GGML_TYPE_PTQ1_0 &&
-                   op->src[0]->type != GGML_TYPE_VTQ1_5_H &&
                    op->src[0]->type != GGML_TYPE_VQ2_S &&
                    op->src[0]->type != GGML_TYPE_VEDIC_LUT;
         case GGML_OP_SET_ROWS:

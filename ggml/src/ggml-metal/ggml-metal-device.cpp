@@ -1339,6 +1339,11 @@ ggml_metal_pipeline_with_params ggml_metal_library_get_pipeline_mul_mv(ggml_meta
                 nsg = N_SG_VQ3_H;
                 nr0 = N_R0_VQ3_H;
             } break;
+        case GGML_TYPE_VTQ1_5_H:
+            {
+                nsg = N_SG_VTQ1_5_H;
+                nr0 = N_R0_VTQ1_5_H;
+            } break;
         case GGML_TYPE_KV_NQ4_H:
             {
                 nsg = N_SG_KV_NQ4_H;
@@ -1696,6 +1701,11 @@ ggml_metal_pipeline_with_params ggml_metal_library_get_pipeline_mul_mv_id(ggml_m
             {
                 nsg = N_SG_VQ3_H;
                 nr0 = N_R0_VQ3_H;
+            } break;
+        case GGML_TYPE_VTQ1_5_H:
+            {
+                nsg = N_SG_VTQ1_5_H;
+                nr0 = N_R0_VTQ1_5_H;
             } break;
         case GGML_TYPE_KV_NQ4_H:
             {
@@ -2446,6 +2456,20 @@ ggml_metal_pipeline_with_params ggml_metal_library_get_pipeline_vedic_fwht(ggml_
     ggml_metal_pipeline_with_params res = ggml_metal_library_get_pipeline(lib, name);
     if (!res.pipeline) {
         res = ggml_metal_library_compile_pipeline(lib, base, name, nullptr);
+    }
+
+    return res;
+}
+
+ggml_metal_pipeline_with_params ggml_metal_library_get_pipeline_vedic_sparse_axpy(ggml_metal_library_t lib, const ggml_tensor * op) {
+    assert(op->op == GGML_OP_VEDIC_SPARSE_AXPY);
+    GGML_UNUSED(op);
+
+    const char * base = "kernel_vedic_sparse_axpy_vq2_s_f32";
+
+    ggml_metal_pipeline_with_params res = ggml_metal_library_get_pipeline(lib, base);
+    if (!res.pipeline) {
+        res = ggml_metal_library_compile_pipeline(lib, base, base, nullptr);
     }
 
     return res;

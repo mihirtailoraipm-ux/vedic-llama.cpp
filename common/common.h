@@ -192,6 +192,7 @@ enum common_speculative_type {
     COMMON_SPECULATIVE_TYPE_NGRAM_MAP_K4V,  // self-speculative decoding with n-gram keys and 4 m-gram values
     COMMON_SPECULATIVE_TYPE_NGRAM_MOD,
     COMMON_SPECULATIVE_TYPE_NGRAM_CACHE,    // self-speculative decoding with 3-level n-gram cache
+    COMMON_SPECULATIVE_TYPE_VEDIC_SELF,     // Lopanasthapanabhyam draft-free layer-skipping self-speculative decoding
     COMMON_SPECULATIVE_TYPE_COUNT           // number of types, unknown type
 };
 
@@ -416,6 +417,11 @@ struct common_params_speculative {
 
     common_params_speculative_ngram_cache ngram_cache;
 
+    // Lopanasthapanabhyam draft-free self-speculative parameters (--vedic-self-spec)
+    int32_t vedic_k       = 4;
+    float   vedic_skip    = 0.0f; // 0.0f = auto by FFN density (0.45f wide FFN, 0.28f compact FFN)
+    float   vedic_min_acc = 0.45f;
+
     bool has_dft() const {
         return !draft.mparams.empty();
     }
@@ -539,6 +545,11 @@ struct common_params {
     struct common_params_sampling    sampling;
     struct common_params_speculative speculative;
     struct common_params_diffusion   diffusion;
+
+    bool    vedic_self_spec         = false; // --vedic-self-spec: draft-free Lopanasthapanabhyam self-speculative decoding
+    int32_t vedic_self_spec_k       = 4;     // --vedic-self-spec-k: max draft tokens per verify step
+    float   vedic_self_spec_skip    = 0.0f;  // --vedic-self-spec-skip: fraction of middle FFN layers skipped (0 = auto)
+    float   vedic_self_spec_min_acc = 0.45f; // --vedic-self-spec-min-acc: adaptive EMA acceptance floor
 
     struct common_params_model model;
 

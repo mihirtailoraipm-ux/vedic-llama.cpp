@@ -1286,3 +1286,192 @@ static __device__ __forceinline__ float vec_dot_iq4_xs_q8_1(
     return d * sumi;
 }
 
+#define VDR_KV_NQ4_H_Q8_1_MMVQ 2
+
+static __device__ __forceinline__ float vec_dot_kv_nq4_h_q8_1(
+    const void * __restrict__ vbq, const block_q8_1 * __restrict__ bq8_1, const int & kbx, const int & iqs) {
+
+    const block_kv_nq4_h * bq = (const block_kv_nq4_h *) vbq + kbx;
+    const int t        = iqs >> 1; // 0..7 (16 elements per thread)
+    const int sub      = t >> 1;   // 0..3 (which q8_1 block)
+    const int half_sub = (t & 1) << 2;
+
+    const uint32_t w0 = (uint32_t) get_int_b4(bq->qs, 2*t + 0);
+    const uint32_t w1 = (uint32_t) get_int_b4(bq->qs, 2*t + 1);
+    const uint32_t w0h = w0 >> 16;
+    const uint32_t w1h = w1 >> 16;
+
+    const int q0 = (int)((w0  & 0x000Fu) | ((w0  & 0x00F0u) << 4) | ((w0  & 0x0F00u) << 8) | ((w0  & 0xF000u) << 12));
+    const int q1 = (int)((w0h & 0x000Fu) | ((w0h & 0x00F0u) << 4) | ((w0h & 0x0F00u) << 8) | ((w0h & 0xF000u) << 12));
+    const int q2 = (int)((w1  & 0x000Fu) | ((w1  & 0x00F0u) << 4) | ((w1  & 0x0F00u) << 8) | ((w1  & 0xF000u) << 12));
+    const int q3 = (int)((w1h & 0x000Fu) | ((w1h & 0x00F0u) << 4) | ((w1h & 0x0F00u) << 8) | ((w1h & 0xF000u) << 12));
+
+    const int u0 = get_int_b4(bq8_1[sub].qs, half_sub + 0);
+    const int u1 = get_int_b4(bq8_1[sub].qs, half_sub + 1);
+    const int u2 = get_int_b4(bq8_1[sub].qs, half_sub + 2);
+    const int u3 = get_int_b4(bq8_1[sub].qs, half_sub + 3);
+
+    int sumi = ggml_cuda_dp4a(q0, u0, 0);
+    sumi     = ggml_cuda_dp4a(q1, u1, sumi);
+    sumi     = ggml_cuda_dp4a(q2, u2, sumi);
+    sumi     = ggml_cuda_dp4a(q3, u3, sumi);
+
+    int sumy = ggml_cuda_dp4a(0x01010101, u0, 0);
+    sumy     = ggml_cuda_dp4a(0x01010101, u1, sumy);
+    sumy     = ggml_cuda_dp4a(0x01010101, u2, sumy);
+    sumy     = ggml_cuda_dp4a(0x01010101, u3, sumy);
+
+    const float d    = vedic_cuda_fp16_to_fp32(bq->d);
+    const float base = vedic_cuda_fp16_to_fp32(bq->base);
+    const float d8   = __low2float(bq8_1[sub].ds);
+    return d8 * (d * float(sumi) + (base - 8.0f * d) * float(sumy));
+}
+
+#define VDR_KV_NQ2_H_Q8_1_MMVQ 1
+
+static __device__ __forceinline__ float vec_dot_kv_nq2_h_q8_1(
+    const void * __restrict__ vbq, const block_q8_1 * __restrict__ bq8_1, const int & kbx, const int & iqs) {
+
+    const block_kv_nq2_h * bq = (const block_kv_nq2_h *) vbq + kbx;
+    const int t        = iqs;      // 0..7 (16 elements per thread)
+    const int sub      = t >> 1;   // 0..3
+    const int half_sub = (t & 1) << 2;
+
+    const uint32_t w = (uint32_t) get_int_b4(bq->qs, t);
+
+    int sumi = 0;
+    int sumy = 0;
+#pragma unroll
+    for (int k = 0; k < 4; ++k) {
+        const uint32_t b  = (w >> (8 * k)) & 0xFFu;
+        const int      c4 = (int)(((b & 0x03u) << 0) | ((b & 0x0Cu) << 6) | ((b & 0x30u) << 12) | ((b & 0xC0u) << 18));
+        const int      uk = get_int_b4(bq8_1[sub].qs, half_sub + k);
+        sumi = ggml_cuda_dp4a(c4, uk, sumi);
+        sumy = ggml_cuda_dp4a(0x01010101, uk, sumy);
+    }
+
+    const float d    = vedic_cuda_fp16_to_fp32(bq->d);
+    const float base = vedic_cuda_fp16_to_fp32(bq->base);
+    const float d8   = __low2float(bq8_1[sub].ds);
+    return d8 * ((2.0f * d) * float(sumi) + (base - 3.0f * d) * float(sumy));
+}
+
+#define VDR_VQ2_H_Q8_1_MMVQ 2
+
+static __device__ __forceinline__ float vec_dot_vq2_h_q8_1(
+    const void * __restrict__ vbq, const block_q8_1 * __restrict__ bq8_1, const int & kbx, const int & iqs) {
+
+    const block_vq2_h * bq = (const block_vq2_h *) vbq + kbx;
+    const int t         = iqs >> 1; // 0..7
+    const int c         = t >> 1;   // chunk 0..3 (64 weights)
+    const int half_lane = t & 1;    // 0: lanes 0..7, 1: lanes 8..15
+
+    const uint32_t w0  = (uint32_t) get_int_b4(bq->qs, 4*c + 2*half_lane + 0);
+    const uint32_t w1  = (uint32_t) get_int_b4(bq->qs, 4*c + 2*half_lane + 1);
+    const uint32_t sc4 = (uint32_t) get_int_b4(bq->scales, c);
+
+    int sum_sc[2] = {0, 0};
+    int sum_mn[2] = {0, 0};
+
+#pragma unroll
+    for (int s = 0; s < 4; ++s) {
+        const int q0 = (int)((w0 >> (2*s)) & 0x03030303u);
+        const int q1 = (int)((w1 >> (2*s)) & 0x03030303u);
+
+        const int half_idx = s >> 1;
+        const int u0 = get_int_b4(bq8_1[2*c + half_idx].qs, 4*(s & 1) + 2*half_lane + 0);
+        const int u1 = get_int_b4(bq8_1[2*c + half_idx].qs, 4*(s & 1) + 2*half_lane + 1);
+
+        const int dot_q = ggml_cuda_dp4a(q1, u1, ggml_cuda_dp4a(q0, u0, 0));
+        const int sum_u = ggml_cuda_dp4a(0x01010101, u1, ggml_cuda_dp4a(0x01010101, u0, 0));
+
+        const uint32_t sm = (sc4 >> (8*s)) & 0xFFu;
+        sum_sc[half_idx] += int(sm & 0x0Fu) * dot_q;
+        sum_mn[half_idx] += int(sm >> 4u)   * sum_u;
+    }
+
+    const float d    = vedic_cuda_fp16_to_fp32(bq->d);
+    const float dmin = vedic_cuda_fp16_to_fp32(bq->dmin);
+    const float d8_0 = __low2float(bq8_1[2*c + 0].ds);
+    const float d8_1 = __low2float(bq8_1[2*c + 1].ds);
+
+    return d    * (d8_0 * float(sum_sc[0]) + d8_1 * float(sum_sc[1]))
+         - dmin * (d8_0 * float(sum_mn[0]) + d8_1 * float(sum_mn[1]));
+}
+
+#define VDR_VQ3_H_Q8_1_MMVQ 2
+
+static __device__ __forceinline__ float vec_dot_vq3_h_q8_1(
+    const void * __restrict__ vbq, const block_q8_1 * __restrict__ bq8_1, const int & kbx, const int & iqs) {
+
+    const block_vq3_h * bq = (const block_vq3_h *) vbq + kbx;
+    const int t         = iqs >> 1; // 0..7
+    const int c         = t >> 1;   // chunk 0..3
+    const int half_lane = t & 1;
+
+    const uint32_t w0  = (uint32_t) get_int_b4(bq->qs_lo, 4*c + 2*half_lane + 0);
+    const uint32_t w1  = (uint32_t) get_int_b4(bq->qs_lo, 4*c + 2*half_lane + 1);
+    const uint32_t h0  = (uint32_t) get_int_b4(bq->qs_hi, 4*(c >> 1) + 2*half_lane + 0);
+    const uint32_t h1  = (uint32_t) get_int_b4(bq->qs_hi, 4*(c >> 1) + 2*half_lane + 1);
+    const uint32_t sc4 = (uint32_t) get_int_b4(bq->scales, c);
+
+    int sum_sc[2] = {0, 0};
+    int sum_mn[2] = {0, 0};
+
+#pragma unroll
+    for (int s = 0; s < 4; ++s) {
+        const int      hi_bit = 4*(c & 1) + s;
+        const uint32_t hb0 = (hi_bit <= 2 ? (h0 << (2 - hi_bit)) : (h0 >> (hi_bit - 2))) & 0x04040404u;
+        const uint32_t hb1 = (hi_bit <= 2 ? (h1 << (2 - hi_bit)) : (h1 >> (hi_bit - 2))) & 0x04040404u;
+
+        const int q0 = (int)(((w0 >> (2*s)) & 0x03030303u) | hb0);
+        const int q1 = (int)(((w1 >> (2*s)) & 0x03030303u) | hb1);
+
+        const int half_idx = s >> 1;
+        const int u0 = get_int_b4(bq8_1[2*c + half_idx].qs, 4*(s & 1) + 2*half_lane + 0);
+        const int u1 = get_int_b4(bq8_1[2*c + half_idx].qs, 4*(s & 1) + 2*half_lane + 1);
+
+        const int dot_q = ggml_cuda_dp4a(q1, u1, ggml_cuda_dp4a(q0, u0, 0));
+        const int sum_u = ggml_cuda_dp4a(0x01010101, u1, ggml_cuda_dp4a(0x01010101, u0, 0));
+
+        const uint32_t sm = (sc4 >> (8*s)) & 0xFFu;
+        sum_sc[half_idx] += int(sm & 0x0Fu) * dot_q;
+        sum_mn[half_idx] += int(sm >> 4u)   * sum_u;
+    }
+
+    const float d    = vedic_cuda_fp16_to_fp32(bq->d);
+    const float dmin = vedic_cuda_fp16_to_fp32(bq->dmin);
+    const float d8_0 = __low2float(bq8_1[2*c + 0].ds);
+    const float d8_1 = __low2float(bq8_1[2*c + 1].ds);
+
+    return d    * (d8_0 * float(sum_sc[0]) + d8_1 * float(sum_sc[1]))
+         - dmin * (d8_0 * float(sum_mn[0]) + d8_1 * float(sum_mn[1]));
+}
+
+#define VDR_VTQ1_5_H_Q8_1_MMVQ 1
+
+static __device__ __forceinline__ float vec_dot_vtq1_5_h_q8_1(
+    const void * __restrict__ vbq, const block_q8_1 * __restrict__ bq8_1, const int & kbx, const int & iqs) {
+
+    const block_vtq1_5_h * bq = (const block_vtq1_5_h *) vbq + kbx;
+    constexpr uint32_t pow3[5] = {1u, 3u, 9u, 27u, 81u};
+    const int base_e = 32 * iqs;
+
+    int sumi = 0;
+#pragma unroll
+    for (int g = 0; g < 8; ++g) {
+        uint32_t s4 = 0u;
+#pragma unroll
+        for (int l = 0; l < 4; ++l) {
+            const int      e    = base_e + 4*g + l;
+            const uint32_t raw  = bq->qs[e / 5];
+            const uint32_t code = raw < 243u ? raw : 121u;
+            const int      trit = int((code / pow3[e % 5]) % 3u) - 1;
+            s4 |= ((uint32_t)(uint8_t)(int8_t)trit) << (8 * l);
+        }
+        sumi = ggml_cuda_dp4a((int)s4, get_int_b4(bq8_1[iqs].qs, g), sumi);
+    }
+
+    return bq->d * __low2float(bq8_1[iqs].ds) * float(sumi);
+}
+

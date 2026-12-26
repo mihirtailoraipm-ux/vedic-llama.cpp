@@ -514,6 +514,39 @@ int llama_completion(int argc, char ** argv) {
 
     std::vector<llama_token> embd;
 
+    // Lopanasthapanabhyam draft-free self-speculative engine (--vedic-self-spec)
+    llama_vedic_spec_state * vedic_spec = nullptr;
+    int64_t vedic_spec_t_us     = 0;
+    int64_t vedic_spec_n_tokens = 0;
+    int64_t vedic_spec_n_draft  = 0;
+    int64_t vedic_spec_n_accept = 0;
+    int64_t vedic_spec_n_steps  = 0;
+    int32_t vedic_spec_failed_probes = 0;
+    float   vedic_spec_ema      = 1.0f;
+    bool    vedic_spec_throttled = false;
+    std::vector<uint8_t> vedic_skip_attn;
+    std::vector<uint8_t> vedic_skip_ffn;
+    const bool vedic_can_self_spec = params.vedic_self_spec &&
+        !llama_model_is_recurrent(model) && !llama_model_is_hybrid(model);
+    if (vedic_can_self_spec) {
+        const int32_t nl = llama_model_n_layer(model);
+        vedic_skip_attn.assign((size_t)nl, 0);
+        vedic_skip_ffn.assign((size_t)nl, 0);
+        const float eff_skip = llama_vedic_spec_build_masks(
+            model, params.vedic_self_spec_skip, vedic_skip_attn.data(), vedic_skip_ffn.data(), nl);
+        if (sparams.temp > 0.0f && sparams.top_k != 1) {
+            llama_vedic_spec_params vsp = llama_vedic_spec_default_params();
+            vsp.n_draft         = params.vedic_self_spec_k;
+            vsp.ffn_skip_ratio  = eff_skip;
+            vsp.min_accept_rate = params.vedic_self_spec_min_acc;
+            vsp.temperature     = sparams.temp;
+            vsp.rng_seed        = common_sampler_get_seed(smpl);
+            vedic_spec          = llama_vedic_spec_init(ctx, vsp);
+        }
+        LOG_INF("%s: Lopanasthapanabhyam self-speculative decode active (k=%d, skip=%.2f, min_acc=%.2f)\n",
+                __func__, params.vedic_self_spec_k, (double)eff_skip, (double)params.vedic_self_spec_min_acc);
+    }
+
     // single-token antiprompts
     std::vector<llama_token> antiprompt_token;
 
@@ -640,11 +673,231 @@ int llama_completion(int argc, char ** argv) {
             }
 
             if (!embd.empty()) {
+                const bool is_gen_step = ((int)embd_inp.size() <= n_consumed) && !is_interacting;
+                const bool use_vedic_step = vedic_can_self_spec && is_gen_step && embd.size() == 1 &&
+                    !session_do_save && ga_n == 1 && (n_remain != 0) &&
+                    (n_past + params.vedic_self_spec_k + 2 < n_ctx);
+
+                if (use_vedic_step) {
+                    const int64_t t_step0 = ggml_time_us();
+                    const llama_token last_tok = embd[0];
+                    std::vector<llama_token> spec_emitted;
+
+                    if (vedic_spec != nullptr) {
+                        // Probabilistic lossless Leviathan rejection sampling (temp > 0)
+                        const int32_t max_emit = (n_remain > 0)
+                            ? std::min<int32_t>(params.vedic_self_spec_k + 1, n_remain)
+                            : (params.vedic_self_spec_k + 1);
+                        std::vector<llama_token> out_buf((size_t)std::max(2, max_emit + 1));
+                        llama_pos pos_io = (llama_pos)n_past;
+                        const int32_t n_em = llama_vedic_spec_step(
+                            vedic_spec, 0, last_tok, &pos_io, out_buf.data(), (int32_t)out_buf.size());
+                        if (n_em < 1) {
+                            LOG_ERR("%s: llama_vedic_spec_step failed (%d)\n", __func__, n_em);
+                            if (vedic_spec) llama_vedic_spec_free(vedic_spec);
+                            return 1;
+                        }
+                        const int32_t n_take = (n_remain > 0) ? std::min<int32_t>(n_em, n_remain) : n_em;
+                        if (n_take < n_em) {
+                            llama_memory_seq_rm(mem, 0, n_past + n_take, -1);
+                        }
+                        spec_emitted.assign(out_buf.begin(), out_buf.begin() + n_take);
+                        for (llama_token tid : spec_emitted) {
+                            common_sampler_accept(smpl, tid, /* accept_grammar= */ true);
+                            if (llama_vocab_is_eog(vocab, tid)) {
+                                break;
+                            }
+                        }
+                    } else {
+                        // Exact deterministic self-speculation compatible with full common_sampler chain (greedy/penalties/grammar)
+                        const int32_t nl = llama_model_n_layer(model);
+                        const int32_t nv = llama_vocab_n_tokens(vocab);
+                        int32_t k_lim = vedic_spec_throttled ? 0 : params.vedic_self_spec_k;
+                        const bool probe_now = vedic_spec_throttled && vedic_spec_failed_probes < 2 &&
+                                               params.vedic_self_spec_min_acc > 0.0f && (vedic_spec_n_steps % 32 == 0);
+                        if (probe_now) {
+                            k_lim = std::min<int32_t>(2, params.vedic_self_spec_k);
+                        } else if (k_lim > 2) {
+                            if (vedic_spec_ema < 0.55f)      k_lim = 2;
+                            else if (vedic_spec_ema < 0.72f) k_lim = std::min<int32_t>(k_lim, 3);
+                        }
+                        if (n_remain > 0) {
+                            k_lim = std::min<int32_t>(k_lim, std::max<int32_t>(0, n_remain - 1));
+                        }
+
+                        std::vector<llama_token> draft_toks;
+                        if (k_lim > 0) {
+                            draft_toks.reserve((size_t)k_lim);
+                            llama_set_vedic_skip_layer_masks(
+                                ctx, (const bool *)vedic_skip_attn.data(), (const bool *)vedic_skip_ffn.data(), nl);
+                            llama_token cur_tok = last_tok;
+                            for (int32_t k = 0; k < k_lim; ++k) {
+                                llama_batch bd = llama_batch_get_one(&cur_tok, 1);
+                                if (llama_decode(ctx, bd) != 0) {
+                                    llama_memory_seq_rm(mem, 0, n_past, -1);
+                                    llama_set_vedic_skip_layer_masks(ctx, nullptr, nullptr, 0);
+                                    return 1;
+                                }
+                                const float * lgs = llama_get_logits_ith(ctx, 0);
+                                llama_token best = 0;
+                                float top1 = lgs[0], top2 = -1e30f;
+                                for (int32_t v = 1; v < nv; ++v) {
+                                    const float lv = lgs[v];
+                                    if (lv > top1) { top2 = top1; top1 = lv; best = v; }
+                                    else if (lv > top2) { top2 = lv; }
+                                }
+                                cur_tok = best;
+                                draft_toks.push_back(cur_tok);
+                                if ((top1 - top2) < 1.25f) {
+                                    break;
+                                }
+                            }
+                            llama_memory_seq_rm(mem, 0, n_past, -1);
+                            llama_set_vedic_skip_layer_masks(ctx, nullptr, nullptr, 0);
+                        }
+
+                        const int32_t K = (int32_t)draft_toks.size();
+                        common_batch b_ver(ctx);
+                        b_ver.add(last_tok, n_past, 0, true);
+                        for (int32_t k = 0; k < K; ++k) {
+                            b_ver.add(draft_toks[(size_t)k], n_past + 1 + k, 0, true);
+                        }
+                        if (llama_process(ctx, LLAMA_PROCESS_TYPE_DECODE, b_ver.get()) != 0) {
+                            return 1;
+                        }
+
+                        int32_t n_acc = 0;
+                        for (int32_t k = 0; k <= K; ++k) {
+                            const llama_token exact_tok = common_sampler_sample(smpl, ctx, k);
+                            common_sampler_accept(smpl, exact_tok, /* accept_grammar= */ true);
+                            spec_emitted.push_back(exact_tok);
+                            if (n_remain > 0 && (int32_t)spec_emitted.size() >= n_remain) {
+                                break;
+                            }
+                            if (llama_vocab_is_eog(vocab, exact_tok)) {
+                                break;
+                            }
+                            if (k < K) {
+                                if (exact_tok == draft_toks[(size_t)k]) {
+                                    ++n_acc;
+                                } else {
+                                    break;
+                                }
+                            }
+                        }
+
+                        const int32_t n_em = (int32_t)spec_emitted.size();
+                        if (n_past + n_em <= n_past + K) {
+                            llama_memory_seq_rm(mem, 0, n_past + n_em, -1);
+                        }
+                        ++vedic_spec_n_steps;
+                        if (K > 0) {
+                            vedic_spec_n_draft  += K;
+                            vedic_spec_n_accept += n_acc;
+                            const float rate = (float)n_acc / (float)K;
+                            vedic_spec_ema = 0.80f * vedic_spec_ema + 0.20f * rate;
+                            if (vedic_spec_throttled) {
+                                if (rate >= params.vedic_self_spec_min_acc) {
+                                    vedic_spec_throttled = false;
+                                    vedic_spec_failed_probes = 0;
+                                    vedic_spec_ema = std::fmax(vedic_spec_ema, rate);
+                                } else {
+                                    ++vedic_spec_failed_probes;
+                                }
+                            } else if (params.vedic_self_spec_min_acc > 0.0f && vedic_spec_n_steps >= 6 &&
+                                       vedic_spec_ema < params.vedic_self_spec_min_acc) {
+                                vedic_spec_throttled = true;
+                            }
+                        }
+                    }
+
+                    const int64_t t_step1 = ggml_time_us();
+                    vedic_spec_t_us += (t_step1 - t_step0);
+
+                    // Trim if an EOG appeared mid-burst
+                    for (size_t idx = 0; idx < spec_emitted.size(); ++idx) {
+                        if (llama_vocab_is_eog(vocab, spec_emitted[idx]) && idx + 1 < spec_emitted.size()) {
+                            spec_emitted.resize(idx + 1);
+                            llama_memory_seq_rm(mem, 0, n_past + (int)spec_emitted.size(), -1);
+                            break;
+                        }
+                    }
+
+                    const int32_t n_em = (int32_t)spec_emitted.size();
+                    vedic_spec_n_tokens += n_em;
+
+                    session_tokens.push_back(last_tok);
+                    for (int32_t j = 0; j + 1 < n_em; ++j) {
+                        session_tokens.push_back(spec_emitted[(size_t)j]);
+                    }
+                    n_past             += n_em;
+                    n_session_consumed += n_em;
+                    if (n_remain > 0) {
+                        n_remain = std::max(0, n_remain - n_em);
+                    } else if (n_remain < 0) {
+                        // unlimited (-1) or until ctx full (-2): keep negative sentinel
+                    }
+
+                    input_echo = true;
+                    for (llama_token id : spec_emitted) {
+                        if (params.conversation_mode && !waiting_for_first_input && !llama_vocab_is_eog(vocab, id)) {
+                            assistant_ss << common_token_to_piece(ctx, id, false);
+                        }
+                        if (display) {
+                            const std::string token_str = common_token_to_piece(ctx, id, params.special);
+                            LOG("%s", token_str.c_str());
+                            output_tokens.push_back(id);
+                            output_ss << token_str;
+                        }
+                    }
+
+                    // Keep only the final emitted token in embd so next iteration feeds it at n_past,
+                    // matching completion.cpp's standard loop invariant!
+                    embd.assign(1, spec_emitted.back());
+
+                    if (!params.antiprompt.empty()) {
+                        const std::string last_output = common_sampler_prev_str(smpl, ctx, 32);
+                        for (std::string & antiprompt : params.antiprompt) {
+                            size_t extra_padding = params.interactive ? 0 : 2;
+                            size_t search_start_pos = last_output.length() > static_cast<size_t>(antiprompt.length() + extra_padding)
+                                ? last_output.length() - static_cast<size_t>(antiprompt.length() + extra_padding)
+                                : 0;
+                            if (last_output.find(antiprompt, search_start_pos) != std::string::npos) {
+                                if (params.interactive) is_interacting = true;
+                                is_antiprompt = true;
+                                break;
+                            }
+                        }
+                    }
+                    if (!waiting_for_first_input && llama_vocab_is_eog(vocab, embd.back())) {
+                        if (!params.interactive) {
+                            LOG(" [end of text]\n");
+                            break;
+                        }
+                        if (params.enable_chat_template) {
+                            chat_add_and_format("assistant", assistant_ss.str());
+                        }
+                        is_interacting = true;
+                        LOG("\n");
+                    }
+                    if (params.interactive && n_remain <= 0 && params.n_predict >= 0) {
+                        n_remain = params.n_predict;
+                        is_interacting = true;
+                    }
+                    continue;
+                }
+
                 const bool is_last_batch = (n_consumed >= (int) embd_inp.size());
                 const bool save_now = session_do_save && is_last_batch;
                 session_tokens.insert(session_tokens.end(), embd.begin(), embd.end());
+                const int64_t t_std0 = is_gen_step ? ggml_time_us() : 0;
                 if (!common_prompt_batch_decode(ctx, session_tokens, embd.size(), n_past, params.n_batch, path_session, save_now)) {
+                    if (vedic_spec) llama_vedic_spec_free(vedic_spec);
                     return 1;
+                }
+                if (is_gen_step) {
+                    vedic_spec_t_us += (ggml_time_us() - t_std0);
+                    vedic_spec_n_tokens += 1;
                 }
                 n_session_consumed += embd.size();
                 if (save_now) {
@@ -947,6 +1200,28 @@ int llama_completion(int argc, char ** argv) {
     }
 
     LOG("\n\n");
+    if (vedic_can_self_spec) {
+        if (vedic_spec != nullptr) {
+            const llama_vedic_spec_stats st = llama_vedic_spec_get_stats(vedic_spec);
+            vedic_spec_n_draft  = st.n_drafted;
+            vedic_spec_n_accept = st.n_accepted;
+            vedic_spec_n_steps  = st.n_verify_steps;
+            vedic_spec_ema      = st.ema_accept_rate;
+            vedic_spec_throttled = st.throttled_off;
+            llama_vedic_spec_free(vedic_spec);
+            vedic_spec = nullptr;
+        }
+        const double t_ms  = 1e-3 * (double)vedic_spec_t_us;
+        const double tps   = t_ms > 0.0 ? (1000.0 * (double)vedic_spec_n_tokens / t_ms) : 0.0;
+        const double acc_p = vedic_spec_n_draft > 0 ? (100.0 * (double)vedic_spec_n_accept / (double)vedic_spec_n_draft) : 0.0;
+        LOG_INF("vedic_self_spec_perf:  decode time = %10.2f ms / %5lld committed tokens (%8.2f ms/tok, %8.2f tok/s) | accepted = %lld/%lld (%.1f%%) | steps = %lld | throttled = %s\n",
+                t_ms, (long long)vedic_spec_n_tokens,
+                vedic_spec_n_tokens > 0 ? (t_ms / (double)vedic_spec_n_tokens) : 0.0,
+                tps,
+                (long long)vedic_spec_n_accept, (long long)vedic_spec_n_draft, acc_p,
+                (long long)vedic_spec_n_steps,
+                vedic_spec_throttled ? "yes" : "no");
+    }
     common_perf_print(ctx, smpl);
 
     llama_backend_free();

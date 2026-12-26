@@ -1,0 +1,30 @@
+#version 450
+
+#include "dequant_head.glsl"
+
+layout (local_size_x = 256, local_size_y = 1, local_size_z = 1) in;
+
+layout (binding = 0) readonly buffer A {A_TYPE data_a[];};
+#if defined(A_TYPE_PACKED16)
+layout (binding = 0) readonly buffer A_PACKED16 {A_TYPE_PACKED16 data_a_packed16[];};
+#endif
+#if defined(A_TYPE_PACKED32)
+layout (binding = 0) readonly buffer A_PACKED32 {A_TYPE_PACKED32 data_a_packed32[];};
+#endif
+layout (binding = 1) writeonly buffer D {D_TYPE data_b[];};
+
+#include "dequant_funcs.glsl"
+
+void main() {
+    const uint i = gl_GlobalInvocationID.x * 4u;
+    if (i >= p.nel) {
+        return;
+    }
+    const uint ib  = i / QUANT_K;
+    const uint iqs = i % QUANT_K;
+    const vec4 v   = dequantize4(ib, iqs, 0u);
+    data_b[i + 0u] = D_TYPE(v.x);
+    data_b[i + 1u] = D_TYPE(v.y);
+    data_b[i + 2u] = D_TYPE(v.z);
+    data_b[i + 3u] = D_TYPE(v.w);
+}

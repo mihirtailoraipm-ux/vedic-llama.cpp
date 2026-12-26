@@ -553,6 +553,168 @@ struct block_q6_K_packed16
 #define DATA_A_QUANT_K
 #endif
 
+// Vedic Quants (KV_NQ4_H, KV_NQ2_H, VQ2_H, VQ3_H, VTQ1_5_H, VQ2_S)
+
+#define QUANT_K_KV_NQ4_H 128
+
+struct block_kv_nq4_h
+{
+    float16_t d;
+    float16_t base;
+    uint8_t qs[QUANT_K_KV_NQ4_H/2];
+};
+
+struct block_kv_nq4_h_packed16
+{
+    float16_t d;
+    float16_t base;
+    uint16_t qs[QUANT_K_KV_NQ4_H/4];
+};
+
+struct block_kv_nq4_h_packed32
+{
+    f16vec2 db;
+    uint32_t qs[QUANT_K_KV_NQ4_H/8];
+};
+
+#if defined(DATA_A_KV_NQ4_H)
+#define QUANT_K QUANT_K_KV_NQ4_H
+#define QUANT_R 1
+#define A_TYPE block_kv_nq4_h
+#define A_TYPE_PACKED16 block_kv_nq4_h_packed16
+#define A_TYPE_PACKED32 block_kv_nq4_h_packed32
+#endif
+
+#define QUANT_K_KV_NQ2_H 128
+
+struct block_kv_nq2_h
+{
+    float16_t d;
+    float16_t base;
+    uint8_t qs[QUANT_K_KV_NQ2_H/4];
+};
+
+struct block_kv_nq2_h_packed16
+{
+    float16_t d;
+    float16_t base;
+    uint16_t qs[QUANT_K_KV_NQ2_H/8];
+};
+
+struct block_kv_nq2_h_packed32
+{
+    f16vec2 db;
+    uint32_t qs[QUANT_K_KV_NQ2_H/16];
+};
+
+#if defined(DATA_A_KV_NQ2_H)
+#define QUANT_K QUANT_K_KV_NQ2_H
+#define QUANT_R 1
+#define A_TYPE block_kv_nq2_h
+#define A_TYPE_PACKED16 block_kv_nq2_h_packed16
+#define A_TYPE_PACKED32 block_kv_nq2_h_packed32
+#endif
+
+#define QUANT_K_VQ2_H 256
+
+struct block_vq2_h
+{
+    float16_t d;
+    float16_t dmin;
+    uint8_t scales[16];
+    uint8_t qs[QUANT_K_VQ2_H/4];
+};
+
+struct block_vq2_h_packed16
+{
+    float16_t d;
+    float16_t dmin;
+    uint16_t scales[8];
+    uint16_t qs[QUANT_K_VQ2_H/8];
+};
+
+struct block_vq2_h_packed32
+{
+    f16vec2 dm;
+    uint32_t scales[4];
+    uint32_t qs[QUANT_K_VQ2_H/16];
+};
+
+#if defined(DATA_A_VQ2_H)
+#define QUANT_K QUANT_K_VQ2_H
+#define QUANT_R 1
+#define A_TYPE block_vq2_h
+#define A_TYPE_PACKED16 block_vq2_h_packed16
+#define A_TYPE_PACKED32 block_vq2_h_packed32
+#define DATA_A_QUANT_K
+#endif
+
+#define QUANT_K_VQ3_H 256
+
+struct block_vq3_h
+{
+    float16_t d;
+    float16_t dmin;
+    uint8_t scales[16];
+    uint8_t qs_lo[QUANT_K_VQ3_H/4];
+    uint8_t qs_hi[QUANT_K_VQ3_H/8];
+};
+
+struct block_vq3_h_packed16
+{
+    float16_t d;
+    float16_t dmin;
+    uint16_t scales[8];
+    uint16_t qs_lo[QUANT_K_VQ3_H/8];
+    uint16_t qs_hi[QUANT_K_VQ3_H/16];
+};
+
+struct block_vq3_h_packed32
+{
+    f16vec2 dm;
+    uint32_t scales[4];
+    uint32_t qs_lo[QUANT_K_VQ3_H/16];
+    uint32_t qs_hi[QUANT_K_VQ3_H/32];
+};
+
+#if defined(DATA_A_VQ3_H)
+#define QUANT_K QUANT_K_VQ3_H
+#define QUANT_R 1
+#define A_TYPE block_vq3_h
+#define A_TYPE_PACKED16 block_vq3_h_packed16
+#define A_TYPE_PACKED32 block_vq3_h_packed32
+#define DATA_A_QUANT_K
+#endif
+
+#define QUANT_K_VTQ1_5_H 256
+
+struct block_vtq1_5_h
+{
+    float d;
+    uint8_t qs[52];
+};
+
+struct block_vtq1_5_h_packed32
+{
+    float d;
+    uint32_t qs[13];
+};
+
+float vtq1_5_h_trit(uint raw, uint r) {
+    const uint code = raw < 243u ? raw : 121u;
+    const uint POW3_PACKED = (1u << 28u) | (3u << 21u) | (9u << 14u) | (27u << 7u) | 81u;
+    const uint div3 = (POW3_PACKED >> (7u * (4u - r))) & 0x7Fu;
+    return float(int((code / div3) % 3u) - 1);
+}
+
+#if defined(DATA_A_VTQ1_5_H)
+#define QUANT_K QUANT_K_VTQ1_5_H
+#define QUANT_R 1
+#define A_TYPE block_vtq1_5_h
+#define A_TYPE_PACKED32 block_vtq1_5_h_packed32
+#define DATA_A_QUANT_K
+#endif
+
 // IQuants
 
 #define QUANT_K_IQ1_S 256

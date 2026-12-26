@@ -18,6 +18,7 @@
 #include "llama-memory-recurrent.h"
 #ifdef GGML_USE_VEDIC
 #include "ggml-vedic.h"
+#include "llama-vedic.h"
 #endif
 
 #include <cassert>
@@ -1842,6 +1843,25 @@ ggml_tensor * llm_graph_context::build_cvec(
 ggml_tensor * llm_graph_context::build_hadamard_input(
           ggml_tensor * w,
           ggml_tensor * cur) const {
+#ifdef GGML_USE_VEDIC
+    if (hparams.vedic.postnorm_enabled && w) {
+        int32_t b = 0, lid = 0, tag = 0;
+        if (llama_vedic_postnorm_weight_spec(
+                w->name, w->ne[0], (int32_t)hparams.vedic.block_size,
+                hparams.vedic.ffn_down_rotated, hparams.vedic.tied_output,
+                b, lid, tag)) {
+            const uint64_t seed = hparams.vedic.seed ? hparams.vedic.seed : VEDIC_DEFAULT_SEED;
+            const ggml_tensor * cache_key = (const ggml_tensor *)(uintptr_t)(
+                UINT64_C(0x5645440000000000) | ((uint64_t)(uint32_t)b << 20) | ((uint64_t)(uint32_t)(lid & 0xFFF) << 8) | (uint32_t)(tag & 0xFF));
+            if (ggml_tensor * cached = res->get_hdmd_input(cur, cache_key)) {
+                return cached;
+            }
+            ggml_tensor * x = ggml_vedic_fwht(ctx0, cur, b, seed, lid, tag, false);
+            res->set_hdmd_input(cur, cache_key, x);
+            return x;
+        }
+    }
+#endif
     if (!hdmd) {
         return cur;
     }
@@ -2248,6 +2268,10 @@ ggml_tensor * llm_graph_context::build_ffn(
 #ifdef GGML_USE_VEDIC
     // Lopanasthapanabhyam: skip middle FFN block during draft-free self-speculative drafting
     if (il >= 0 && il < (int)cparams.vedic_skip_ffn.size() && cparams.vedic_skip_ffn[(size_t)il]) {
+        if (il < (int)res->t_layer_inp.size() && res->t_layer_inp[il] != nullptr &&
+            res->t_layer_inp[il]->ne[0] == hparams.n_embd && res->t_layer_inp[il]->ne[1] == cur->ne[1]) {
+            return ggml_scale(ctx0, res->t_layer_inp[il], 0.0f);
+        }
         return ggml_scale(ctx0, cur, 0.0f);
     }
 #endif
@@ -2501,6 +2525,16 @@ ggml_tensor * llm_graph_context::build_moe_ffn(
     const int64_t n_embd   = cur->ne[0];
     const int64_t n_tokens = cur->ne[1];
     const bool weight_before_ffn = arch == LLM_ARCH_LLAMA4; // for llama4, we apply the sigmoid-ed weights before the FFN
+
+#ifdef GGML_USE_VEDIC
+    if (il >= 0 && il < (int)cparams.vedic_skip_ffn.size() && cparams.vedic_skip_ffn[(size_t)il]) {
+        if (il < (int)res->t_layer_inp.size() && res->t_layer_inp[il] != nullptr &&
+            res->t_layer_inp[il]->ne[0] == n_embd && res->t_layer_inp[il]->ne[1] == n_tokens) {
+            return ggml_scale(ctx0, res->t_layer_inp[il], 0.0f);
+        }
+        return ggml_scale(ctx0, cur, 0.0f);
+    }
+#endif
 
     ggml_tensor * logits = nullptr;
 
@@ -3725,6 +3759,15 @@ ggml_tensor * llm_graph_context::build_attn(
         ggml_tensor * top_k) const {
     GGML_ASSERT(v_mla == nullptr);
 
+#ifdef GGML_USE_VEDIC
+    if (il >= 0 && il < (int)cparams.vedic_skip_attn.size() && cparams.vedic_skip_attn[(size_t)il]) {
+        if (il < (int)res->t_layer_inp.size() && res->t_layer_inp[il] != nullptr &&
+            wo != nullptr && res->t_layer_inp[il]->ne[0] == wo->ne[1]) {
+            return ggml_scale(ctx0, res->t_layer_inp[il], 0.0f);
+        }
+    }
+#endif
+
     if (top_k) {
         mask = mask ? mask : inp->self_attn_mask.raw;
         if (cparams.training) {
@@ -3748,7 +3791,7 @@ ggml_tensor * llm_graph_context::build_attn(
     const ggml_type kv_type_v = (!cparams.training && mctx_cur) ? mctx_cur->get_v(ctx0, il)->type : GGML_TYPE_F16;
     const bool k_is_vedic_kv  = (kv_type_k == GGML_TYPE_KV_NQ4_H || kv_type_k == GGML_TYPE_KV_NQ2_H);
     const bool v_is_vedic_kv  = (kv_type_v == GGML_TYPE_KV_NQ4_H || kv_type_v == GGML_TYPE_KV_NQ2_H);
-    const uint64_t vedic_seed = hparams.vedic.hadamard_enabled ? hparams.vedic.seed : VEDIC_DEFAULT_SEED;
+    const uint64_t vedic_seed = (hparams.vedic.hadamard_enabled || hparams.vedic.postnorm_enabled) ? hparams.vedic.seed : VEDIC_DEFAULT_SEED;
     const bool vedic_rot_qk   = !inp->self_k_rot[il] && (hparams.vedic.hadamard_enabled || k_is_vedic_kv) && vedic_is_valid_block_size((int32_t)q_cur->ne[0]);
     const bool vedic_rot_v    = !inp->self_v_rot[il] && (hparams.vedic.hadamard_enabled || v_is_vedic_kv) && vedic_is_valid_block_size((int32_t)v_cur->ne[0]);
     const int32_t vedic_dv    = (int32_t)v_cur->ne[0];
@@ -4175,6 +4218,14 @@ ggml_tensor * llm_graph_context::build_attn(
         ggml_tensor * v_mla,
             float     kq_scale,
             int       il) const {
+#ifdef GGML_USE_VEDIC
+    if (il >= 0 && il < (int)cparams.vedic_skip_attn.size() && cparams.vedic_skip_attn[(size_t)il]) {
+        if (il < (int)res->t_layer_inp.size() && res->t_layer_inp[il] != nullptr &&
+            wo != nullptr && res->t_layer_inp[il]->ne[0] == wo->ne[1]) {
+            return ggml_scale(ctx0, res->t_layer_inp[il], 0.0f);
+        }
+    }
+#endif
     const bool is_swa = hparams.is_swa(il);
 
     const auto & kq_mask = is_swa ? inp->self_attn_mask_swa.raw  : inp->self_attn_mask.raw;

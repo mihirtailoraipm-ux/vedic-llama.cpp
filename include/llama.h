@@ -497,6 +497,7 @@ extern "C" {
         void * abort_callback_data;                                 // pointer to user data for abort_callback
         const struct llama_model_probe_data * dkl_probes;           // pointer to delta-KL
         bool vedic_rotate;                                          // vedic: offline Hadamard residual + V->W_O rotation
+        bool vedic_rotate_postnorm;                                 // vedic: universal post-norm pure FWHT input rotation (no gamma inflation)
         bool vedic_rotate_ffn_down;                                 // vedic: also rotate dense ffn_down input (ADR-003)
         uint64_t vedic_seed;                                        // vedic: SplitMix64 seed (0 = default)
         enum llama_vedic_preset vedic_preset;                       // vedic: Vyashti-Samashtih mixed-bit laptop preset
@@ -1158,9 +1159,14 @@ extern "C" {
     // TODO: rename to avoid confusion with llama_get_embeddings()
     LLAMA_API void llama_set_embeddings(struct llama_context * ctx, bool embeddings);
 
-    // vedic-llama.cpp: Lopanasthapanabhyam FFN layer-skipping mask for draft-free self-speculative decoding
+    // vedic-llama.cpp: Lopanasthapanabhyam FFN & full-layer skipping masks for draft-free self-speculative decoding
     // Pass mask == NULL or n_layer == 0 to restore full unsampled model execution.
     LLAMA_API void llama_set_vedic_skip_ffn_mask(struct llama_context * ctx, const bool * skip_ffn_mask, int32_t n_layer);
+    LLAMA_API void llama_set_vedic_skip_layer_masks(
+            struct llama_context * ctx,
+            const bool           * skip_attn_mask,
+            const bool           * skip_ffn_mask,
+            int32_t                n_layer);
 
     // vedic-llama.cpp: Vilokanam per-layer post-SwiGLU sparsity quantile calibrator
     // Evaluates calibration tokens on ctx and fills thresholds_out[0..n_layer-1] with empirical quantile_p(|h^(l)|).
@@ -1176,7 +1182,7 @@ extern "C" {
     // vedic-llama.cpp: Lopanasthapanabhyam draft-free self-speculative decoding API
     typedef struct llama_vedic_spec_params {
         int32_t n_draft;           // draft tokens per verification step (default: 4)
-        float   ffn_skip_ratio;    // fraction of middle FFN layers skipped in draft mode (default: 0.40)
+        float   ffn_skip_ratio;    // fraction of middle FFN layers skipped in draft mode (<= 0.0f = auto by FFN density)
         float   min_accept_rate;   // EMA acceptance floor before auto-throttling (default: 0.45)
         float   temperature;       // 0.0f = exact lossless greedy argmax; >0 = lossless Leviathan rejection sampling
         uint32_t rng_seed;         // seed for stochastic rejection sampling (temp > 0)
@@ -1207,6 +1213,16 @@ extern "C" {
             llama_token                   * accepted_out,
             int32_t                         max_out);
     LLAMA_API struct llama_vedic_spec_stats    llama_vedic_spec_get_stats(const struct llama_vedic_spec_state * st);
+
+    // Populate skip_attn_out[0..n_layer-1] and skip_ffn_out[0..n_layer-1] (0/1 bytes) for Lopanasthapanabhyam
+    // draft-free self-speculation. When requested_skip_ratio <= 0.0f (auto), picks architecture-optimal upper-middle
+    // FFN skip ratio (0.45f when n_ff >= 4*n_embd, 0.28f when compact). Returns effective FFN skip ratio applied.
+    LLAMA_API float                            llama_vedic_spec_build_masks(
+            const struct llama_model      * model,
+            float                           requested_skip_ratio,
+            uint8_t                       * skip_attn_out,
+            uint8_t                       * skip_ffn_out,
+            int32_t                         n_layer_max);
 
     // Set whether to use causal attention or not
     // If set to true, the model will only attend to the past tokens

@@ -549,6 +549,7 @@ static const std::map<llm_kv, const char *> LLM_KV_NAMES = {
 
     { LLM_KV_VEDIC_FORMAT_VERSION,                "vedic.format_version"                },
     { LLM_KV_VEDIC_HADAMARD_ENABLED,              "vedic.hadamard.enabled"              },
+    { LLM_KV_VEDIC_HADAMARD_POSTNORM,             "vedic.hadamard.postnorm"             },
     { LLM_KV_VEDIC_HADAMARD_BLOCK_SIZE,           "vedic.hadamard.block_size"           },
     { LLM_KV_VEDIC_HADAMARD_SEED,                 "vedic.hadamard.seed"                 },
     { LLM_KV_VEDIC_HADAMARD_FFN_DOWN_ROTATED,     "vedic.hadamard.ffn_down_rotated"     },

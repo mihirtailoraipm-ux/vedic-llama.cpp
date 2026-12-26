@@ -511,9 +511,11 @@ static float vedic_make_nikhilam_quants(
     return scale;
 }
 
-static float vedic_quantize_super_scales4(
+static float vedic_quantize_super_scales4_weighted(
         const float * vals,
-        uint8_t     * q4_out) {
+        const float * sb_w,
+        uint8_t     * q4_out,
+        bool          preserve_nonzero) {
     float vmax = 0.0f;
     for (int sb = 0; sb < 16; ++sb) {
         if (vals[sb] > vmax) vmax = vals[sb];
@@ -522,27 +524,35 @@ static float vedic_quantize_super_scales4(
         for (int sb = 0; sb < 16; ++sb) q4_out[sb] = 0;
         return 0.0f;
     }
-    // Optimize super-block step d to minimize L2 error across all 16 4-bit quantized sub-block scales
+    // Optimize super-block step d over wide + fine clipping grid weighted by sub-block importance sb_w[sb]
+    static const float k_mults[13] = {
+        0.90f, 0.94f, 0.97f, 1.00f, 1.03f, 1.06f, 1.10f,
+        1.25f, 1.50f, 1.85f, 2.30f, 3.00f, 4.00f
+    };
     const float inv_base = 15.0f / vmax;
     float best_d = vmax / 15.0f;
     double best_err = 1e300;
-    for (int step = 0; step <= 8; ++step) {
-        const float mult = 0.92f + 0.02f * (float)step; // 0.92 .. 1.08
-        const float isc  = inv_base * mult;
+    for (int step = 0; step < 13; ++step) {
+        const float isc = inv_base * k_mults[step];
         double num = 0.0, den = 0.0;
         for (int sb = 0; sb < 16; ++sb) {
             int q = (int)lrintf(vals[sb] * isc);
             if (q < 0) q = 0; else if (q > 15) q = 15;
-            num += (double)vals[sb] * (double)q;
-            den += (double)q * (double)q;
+            if (preserve_nonzero && q == 0 && vals[sb] > 1e-12f) q = 1;
+            const double w = sb_w ? (double)sb_w[sb] : 1.0;
+            num += w * (double)vals[sb] * (double)q;
+            den += w * (double)q * (double)q;
         }
         const float cand_d = (den > 0.0) ? (float)(num / den) : (vmax / 15.0f);
+        if (cand_d <= 1e-12f) continue;
         double err = 0.0;
         for (int sb = 0; sb < 16; ++sb) {
-            int q = (cand_d > 1e-12f) ? (int)lrintf(vals[sb] / cand_d) : 0;
+            int q = (int)lrintf(vals[sb] / cand_d);
             if (q < 0) q = 0; else if (q > 15) q = 15;
+            if (preserve_nonzero && q == 0 && vals[sb] > 1e-12f) q = 1;
             const double diff = (double)vals[sb] - (double)cand_d * (double)q;
-            err += diff * diff;
+            const double w = sb_w ? (double)sb_w[sb] : 1.0;
+            err += w * diff * diff;
         }
         if (err < best_err) {
             best_err = err;
@@ -553,9 +563,45 @@ static float vedic_quantize_super_scales4(
     for (int sb = 0; sb < 16; ++sb) {
         int q = (int)lrintf(vals[sb] * inv_d);
         if (q < 0) q = 0; else if (q > 15) q = 15;
+        if (preserve_nonzero && q == 0 && vals[sb] > 1e-12f) q = 1;
         q4_out[sb] = (uint8_t)q;
     }
     return best_d;
+}
+
+// Re-optimize 4-bit Nikhilam min code mn in [0..15] given fixed quantized dl = eff_d * sc_q
+// and super-min step eff_dmin (Puranapuranabhyam mean-completion after 4-bit scale quantization)
+static uint8_t vedic_refine_subblock_min4(
+        const float * xsb,
+        const float * wsb,
+        int           nmax,
+        float         dl,
+        float         eff_dmin,
+        uint8_t       mn_init) {
+    if (eff_dmin <= 1e-12f) {
+        return 0;
+    }
+    const int lo = (mn_init > 3) ? ((int)mn_init - 3) : 0;
+    const int hi = (mn_init < 12) ? ((int)mn_init + 3) : 15;
+    const float idl = (dl > 1e-12f) ? (1.0f / dl) : 0.0f;
+    uint8_t best_mn = mn_init;
+    double best_err = 1e300;
+    for (int m = lo; m <= hi; ++m) {
+        const float ml = eff_dmin * (float)m;
+        double err = 0.0;
+        for (int l = 0; l < 16; ++l) {
+            int q = (dl > 1e-12f) ? (int)lrintf((xsb[l] + ml) * idl) : 0;
+            if (q < 0) q = 0; else if (q > nmax) q = nmax;
+            const double rec = (double)dl * (double)q - (double)ml;
+            const double diff = (double)xsb[l] - rec;
+            err += (double)wsb[l] * diff * diff;
+        }
+        if (err < best_err) {
+            best_err = err;
+            best_mn  = (uint8_t)m;
+        }
+    }
+    return best_mn;
 }
 
 // ---------------------------------------------------------------------------
@@ -579,20 +625,24 @@ static void quantize_row_vq2_h_weighted(
         for (int i = 0; i < QK_VEDIC; ++i) sum_x2 += xb[i] * xb[i];
         const float sigma2 = sum_x2 * (1.0f / (float)QK_VEDIC);
 
-        float scales[16], mins[16], local_w[16];
+        float scales[16], mins[16], sb_w[16], all_w[16][16];
         uint8_t L_tmp[16];
         for (int sb = 0; sb < 16; ++sb) {
             const float * xsb = xb + sb * 16;
+            float wsum = 0.0f;
             for (int l = 0; l < 16; ++l) {
                 const float xi = xsb[l];
-                local_w[l] = wb ? (wb[sb * 16 + l] * (sigma2 + xi * xi) + 1e-6f) : (sigma2 + xi * xi + 1e-12f);
+                const float wl = wb ? (wb[sb * 16 + l] * (sigma2 + xi * xi) + 1e-6f) : (sigma2 + xi * xi + 1e-12f);
+                all_w[sb][l] = wl;
+                wsum += wl;
             }
-            scales[sb] = vedic_make_nikhilam_quants(16, 3, xsb, local_w, L_tmp, &mins[sb], -0.5f, 0.1f, 15);
+            sb_w[sb]   = wsum;
+            scales[sb] = vedic_make_nikhilam_quants(16, 3, xsb, all_w[sb], L_tmp, &mins[sb], -0.5f, 0.1f, 15);
         }
 
         uint8_t sc_q[16], mn_q[16];
-        const float d_f    = vedic_quantize_super_scales4(scales, sc_q);
-        const float dmin_f = vedic_quantize_super_scales4(mins,   mn_q);
+        const float d_f    = vedic_quantize_super_scales4_weighted(scales, sb_w, sc_q, true);
+        const float dmin_f = vedic_quantize_super_scales4_weighted(mins,   sb_w, mn_q, false);
 
         y[ib].d    = GGML_FP32_TO_FP16(d_f);
         y[ib].dmin = GGML_FP32_TO_FP16(dmin_f);
@@ -603,15 +653,16 @@ static void quantize_row_vq2_h_weighted(
 
         // Re-project every element onto the exact quantized (eff_d*sc_q, eff_dmin*mn_q) grid!
         for (int sb = 0; sb < 16; ++sb) {
-            y[ib].scales[sb] = (uint8_t)((sc_q[sb] & 0x0Fu) | ((mn_q[sb] & 0x0Fu) << 4));
-            const float dl  = eff_d    * (float)sc_q[sb];
-            const float ml  = eff_dmin * (float)mn_q[sb];
-            const float idl = (dl > 1e-12f) ? (1.0f / dl) : 0.0f;
+            const float * xsb = xb + sb * 16;
+            const float dl    = eff_d * (float)sc_q[sb];
+            mn_q[sb]          = vedic_refine_subblock_min4(xsb, all_w[sb], 3, dl, eff_dmin, mn_q[sb]);
+            y[ib].scales[sb]  = (uint8_t)((sc_q[sb] & 0x0Fu) | ((mn_q[sb] & 0x0Fu) << 4));
+            const float ml    = eff_dmin * (float)mn_q[sb];
+            const float idl   = (dl > 1e-12f) ? (1.0f / dl) : 0.0f;
 
             // Chunk c = sb >> 2 (0..3), shift = (sb & 3) * 2 (0, 2, 4, 6), 16 contiguous lanes
             uint8_t * qptr = y[ib].qs + (sb >> 2) * 16;
             const int sh   = (sb & 3) * 2;
-            const float * xsb = xb + sb * 16;
             for (int lane = 0; lane < 16; ++lane) {
                 int q = (dl > 1e-12f) ? (int)lrintf((xsb[lane] + ml) * idl) : 0;
                 if (q < 0) q = 0; else if (q > 3) q = 3;
@@ -684,20 +735,24 @@ static void quantize_row_vq3_h_weighted(
         for (int i = 0; i < QK_VEDIC; ++i) sum_x2 += xb[i] * xb[i];
         const float sigma2 = sum_x2 * (1.0f / (float)QK_VEDIC);
 
-        float scales[16], mins[16], local_w[16];
+        float scales[16], mins[16], sb_w[16], all_w[16][16];
         uint8_t L_tmp[16];
         for (int sb = 0; sb < 16; ++sb) {
             const float * xsb = xb + sb * 16;
+            float wsum = 0.0f;
             for (int l = 0; l < 16; ++l) {
                 const float xi = xsb[l];
-                local_w[l] = wb ? (wb[sb * 16 + l] * (sigma2 + xi * xi) + 1e-6f) : (sigma2 + xi * xi + 1e-12f);
+                const float wl = wb ? (wb[sb * 16 + l] * (sigma2 + xi * xi) + 1e-6f) : (sigma2 + xi * xi + 1e-12f);
+                all_w[sb][l] = wl;
+                wsum += wl;
             }
-            scales[sb] = vedic_make_nikhilam_quants(16, 7, xsb, local_w, L_tmp, &mins[sb], -0.9f, 0.05f, 36);
+            sb_w[sb]   = wsum;
+            scales[sb] = vedic_make_nikhilam_quants(16, 7, xsb, all_w[sb], L_tmp, &mins[sb], -0.9f, 0.05f, 36);
         }
 
         uint8_t sc_q[16], mn_q[16];
-        const float d_f    = vedic_quantize_super_scales4(scales, sc_q);
-        const float dmin_f = vedic_quantize_super_scales4(mins,   mn_q);
+        const float d_f    = vedic_quantize_super_scales4_weighted(scales, sb_w, sc_q, true);
+        const float dmin_f = vedic_quantize_super_scales4_weighted(mins,   sb_w, mn_q, false);
 
         y[ib].d    = GGML_FP32_TO_FP16(d_f);
         y[ib].dmin = GGML_FP32_TO_FP16(dmin_f);
@@ -708,16 +763,17 @@ static void quantize_row_vq3_h_weighted(
         memset(y[ib].qs_hi, 0, sizeof(y[ib].qs_hi));
 
         for (int sb = 0; sb < 16; ++sb) {
-            y[ib].scales[sb] = (uint8_t)((sc_q[sb] & 0x0Fu) | ((mn_q[sb] & 0x0Fu) << 4));
-            const float dl  = eff_d    * (float)sc_q[sb];
-            const float ml  = eff_dmin * (float)mn_q[sb];
-            const float idl = (dl > 1e-12f) ? (1.0f / dl) : 0.0f;
+            const float * xsb = xb + sb * 16;
+            const float dl    = eff_d * (float)sc_q[sb];
+            mn_q[sb]          = vedic_refine_subblock_min4(xsb, all_w[sb], 7, dl, eff_dmin, mn_q[sb]);
+            y[ib].scales[sb]  = (uint8_t)((sc_q[sb] & 0x0Fu) | ((mn_q[sb] & 0x0Fu) << 4));
+            const float ml    = eff_dmin * (float)mn_q[sb];
+            const float idl   = (dl > 1e-12f) ? (1.0f / dl) : 0.0f;
 
             uint8_t * qlo = y[ib].qs_lo + (sb >> 2) * 16;
             const int sh  = (sb & 3) * 2;
             uint8_t * qhi = y[ib].qs_hi + (sb >> 3) * 16;
             const int bit = sb & 7;
-            const float * xsb = xb + sb * 16;
             for (int lane = 0; lane < 16; ++lane) {
                 int q = (dl > 1e-12f) ? (int)lrintf((xsb[lane] + ml) * idl) : 0;
                 if (q < 0) q = 0; else if (q > 7) q = 7;

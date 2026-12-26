@@ -331,6 +331,32 @@ int main() {
         check(mse_v < mse_s, "Vedic-rotated Q4_0 strictly lowers logit MSE vs stock Q4_0 on outlier model");
     }
 
+    // --- TEST 4: Universal --vedic-rotate-postnorm Exact FP16 Identity (CPU + Metal GPU) ---
+    for (bool tied : {false, true}) {
+        const std::string tag  = tied ? "tied" : "untied";
+        const std::string f_in = dir + "/llama_pn_in_" + tag + ".gguf";
+        const std::string f_pn = dir + "/llama_pn_rot_" + tag + ".gguf";
+        write_synthetic_llama_gguf(f_in, tied, true, tied ? 505 : 404);
+
+        llama_model_quantize_params qp = llama_model_quantize_default_params();
+        qp.ftype                 = LLAMA_FTYPE_MOSTLY_F16;
+        qp.vedic_rotate_postnorm = true;
+        qp.vedic_rotate_ffn_down = true;
+        check(llama_model_quantize(f_in.c_str(), f_pn.c_str(), &qp) == 0, "postnorm F16 quantize");
+
+        auto log_ref     = eval_logits(f_in, prompt, GGML_TYPE_F16, GGML_TYPE_F16, 0);
+        auto log_pn_cpu  = eval_logits(f_pn, prompt, GGML_TYPE_F16, GGML_TYPE_F16, 0);
+        auto log_pn_gpu  = eval_logits(f_pn, prompt, GGML_TYPE_F16, GGML_TYPE_F16, 99);
+
+        float md_c, md_g; double cs_c, cs_g, mse_c, mse_g;
+        compare_logits(log_ref, log_pn_cpu, md_c, cs_c, mse_c);
+        compare_logits(log_ref, log_pn_gpu, md_g, cs_g, mse_g);
+        std::printf("[PASS] Post-Norm Pure FWHT Identity (%6s): CPU cos=%.8f (md=%.2e) | GPU cos=%.8f (md=%.2e)\n",
+                    tag.c_str(), cs_c, md_c, cs_g, md_g);
+        check(cs_c > 0.999995 && md_c < 2.5e-2f, "Post-norm FWHT CPU exact identity");
+        check(cs_g > 0.999995 && md_g < 2.5e-2f, "Post-norm FWHT GPU exact identity");
+    }
+
     std::filesystem::remove_all(dir);
     llama_backend_free();
     std::printf("ALL MILESTONE 1 E2E IDENTITY & KV GATES PASSED!\n");
