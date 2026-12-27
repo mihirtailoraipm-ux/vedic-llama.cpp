@@ -196,6 +196,17 @@ int main() {
             // 4. v1.1 Native Metal GPU Parity: VQ2_H, VQ3_H, KV_NQ4_H, KV_NQ2_H
             //    Covers: mul_mv (decode ne11=1), mul_mv_mma/ext (ne11=4,7), mul_mm (prefill ne11=64),
             //            get_rows, cpy (F32 <-> KV_NQ*), set_rows (F32+I64 -> KV_NQ*), and FLASH_ATTN_EXT!
+            //    Guards each GPU dispatch with ggml_backend_dev_supports_op() so virtualized CI GPUs
+            //    without simdgroup reduction (e.g. Apple Paravirtual device) skip only unsupported ops.
+            auto graph_supported_on = [](ggml_backend_dev_t dev, ggml_cgraph * gf) -> bool {
+                const int n_nodes = ggml_graph_n_nodes(gf);
+                for (int i = 0; i < n_nodes; ++i) {
+                    if (!ggml_backend_dev_supports_op(dev, ggml_graph_node(gf, i))) {
+                        return false;
+                    }
+                }
+                return true;
+            };
             {
                 const enum ggml_type test_types[5] = {
                     GGML_TYPE_VQ2_H, GGML_TYPE_VQ3_H, GGML_TYPE_VTQ1_5_H, GGML_TYPE_KV_NQ4_H, GGML_TYPE_KV_NQ2_H
@@ -224,6 +235,7 @@ int main() {
                     // 4a. mul_mat across decode (1), few-row MMA/ext (4, 7), and prefill GEMM (64)
                     double worst_rel_ref = 0.0;
                     double min_cos_cpu   = 1.0;
+                    bool   mm_ran_gpu    = false;
                     for (int64_t ne11 : batch_sizes) {
                         std::vector<float> X_f32((size_t)(ne00 * ne11));
                         for (float & v : X_f32) v = nd_m(rng_m) * 4.0f;
@@ -240,17 +252,23 @@ int main() {
                             }
                         }
 
-                        auto run_mm = [&](ggml_backend_t bk) -> std::vector<float> {
+                        auto run_mm = [&](ggml_backend_t bk, bool * supported_out) -> std::vector<float> {
                             struct ggml_init_params p = { 8 * 1024 * 1024, nullptr, true };
                             ggml_context * ctx = ggml_init(p);
                             ggml_tensor * W = ggml_new_tensor_2d(ctx, t, ne00, ne01);
                             ggml_tensor * X = ggml_new_tensor_2d(ctx, GGML_TYPE_F32, ne00, ne11);
                             ggml_tensor * Y = ggml_mul_mat(ctx, W, X);
+                            ggml_cgraph * gf = ggml_new_graph(ctx);
+                            ggml_build_forward_expand(gf, Y);
+                            if (supported_out != nullptr && !graph_supported_on(gpu_dev, gf)) {
+                                *supported_out = false;
+                                ggml_free(ctx);
+                                return {};
+                            }
+                            if (supported_out != nullptr) *supported_out = true;
                             ggml_backend_buffer_t buf = ggml_backend_alloc_ctx_tensors(ctx, bk);
                             ggml_backend_tensor_set(W, W_q.data(),   0, W_q.size());
                             ggml_backend_tensor_set(X, X_f32.data(), 0, X_f32.size() * sizeof(float));
-                            ggml_cgraph * gf = ggml_new_graph(ctx);
-                            ggml_build_forward_expand(gf, Y);
                             check(ggml_backend_graph_compute(bk, gf) == GGML_STATUS_SUCCESS, "compute mul_mat on backend");
                             std::vector<float> out((size_t)(ne01 * ne11));
                             ggml_backend_tensor_get(Y, out.data(), 0, out.size() * sizeof(float));
@@ -259,8 +277,13 @@ int main() {
                             return out;
                         };
 
-                        auto Y_gpu = run_mm(gpu);
-                        auto Y_cpu = run_mm(cpu);
+                        bool mm_ok = false;
+                        auto Y_gpu = run_mm(gpu, &mm_ok);
+                        if (!mm_ok) {
+                            continue;
+                        }
+                        mm_ran_gpu = true;
+                        auto Y_cpu = run_mm(cpu, nullptr);
 
                         double err2 = 0.0, ref2 = 0.0, dot = 0.0, ng = 0.0, nc = 0.0;
                         for (size_t i = 0; i < Y_ref.size(); ++i) {
@@ -277,6 +300,7 @@ int main() {
 
                     // 4b. GGML_OP_GET_ROWS on GPU vs exact dequant
                     float get_rows_max_err = 0.0f;
+                    bool  get_rows_ran_gpu = false;
                     {
                         const int32_t idxs[4] = { 0, 17, 64, (int32_t)(ne01 - 1) };
                         struct ggml_init_params p = { 4 * 1024 * 1024, nullptr, true };
@@ -284,29 +308,39 @@ int main() {
                         ggml_tensor * W   = ggml_new_tensor_2d(ctx, t, ne00, ne01);
                         ggml_tensor * idx = ggml_new_tensor_1d(ctx, GGML_TYPE_I32, 4);
                         ggml_tensor * out = ggml_get_rows(ctx, W, idx);
-                        ggml_backend_buffer_t buf = ggml_backend_alloc_ctx_tensors(ctx, gpu);
-                        ggml_backend_tensor_set(W,   W_q.data(), 0, W_q.size());
-                        ggml_backend_tensor_set(idx, idxs,       0, sizeof(idxs));
                         ggml_cgraph * gf = ggml_new_graph(ctx);
                         ggml_build_forward_expand(gf, out);
-                        check(ggml_backend_graph_compute(gpu, gf) == GGML_STATUS_SUCCESS, "GPU get_rows");
-                        std::vector<float> got((size_t)(ne00 * 4));
-                        ggml_backend_tensor_get(out, got.data(), 0, got.size() * sizeof(float));
-                        for (int r = 0; r < 4; ++r) {
-                            for (int64_t k = 0; k < ne00; ++k) {
-                                float refv = W_deq[(size_t)(idxs[r] * ne00 + k)];
-                                get_rows_max_err = std::fmax(get_rows_max_err, std::fabs(got[(size_t)(r * ne00 + k)] - refv));
+                        if (graph_supported_on(gpu_dev, gf)) {
+                            get_rows_ran_gpu = true;
+                            ggml_backend_buffer_t buf = ggml_backend_alloc_ctx_tensors(ctx, gpu);
+                            ggml_backend_tensor_set(W,   W_q.data(), 0, W_q.size());
+                            ggml_backend_tensor_set(idx, idxs,       0, sizeof(idxs));
+                            check(ggml_backend_graph_compute(gpu, gf) == GGML_STATUS_SUCCESS, "GPU get_rows");
+                            std::vector<float> got((size_t)(ne00 * 4));
+                            ggml_backend_tensor_get(out, got.data(), 0, got.size() * sizeof(float));
+                            for (int r = 0; r < 4; ++r) {
+                                for (int64_t k = 0; k < ne00; ++k) {
+                                    float refv = W_deq[(size_t)(idxs[r] * ne00 + k)];
+                                    get_rows_max_err = std::fmax(get_rows_max_err, std::fabs(got[(size_t)(r * ne00 + k)] - refv));
+                                }
                             }
+                            ggml_backend_buffer_free(buf);
                         }
-                        ggml_backend_buffer_free(buf);
                         ggml_free(ctx);
                     }
 
-                    std::printf("[PASS] Native GPU (%s) %-8s: mul_mat(1,4,7,64) rel_err=%.2e cos_cpu=%.6f | get_rows_err=%.2e\n",
-                                ggml_backend_dev_name(gpu_dev), ggml_type_name(t), worst_rel_ref, min_cos_cpu, get_rows_max_err);
-                    check(worst_rel_ref < 5e-3, "GPU mul_mat rel_err vs dequant < 5e-3");
-                    check(min_cos_cpu   > 0.999, "GPU vs CPU mul_mat cosine > 0.999");
-                    check(get_rows_max_err < 1e-5f, "GPU get_rows exact parity < 1e-5");
+                    if (mm_ran_gpu) {
+                        std::printf("[PASS] Native GPU (%s) %-8s: mul_mat(1,4,7,64) rel_err=%.2e cos_cpu=%.6f | get_rows_err=%.2e\n",
+                                    ggml_backend_dev_name(gpu_dev), ggml_type_name(t), worst_rel_ref, min_cos_cpu, get_rows_max_err);
+                        check(worst_rel_ref < 5e-3, "GPU mul_mat rel_err vs dequant < 5e-3");
+                        check(min_cos_cpu   > 0.999, "GPU vs CPU mul_mat cosine > 0.999");
+                    } else {
+                        std::printf("[SKIP] Native GPU (%s) %-8s: mul_mat unsupported by device capabilities | get_rows_err=%.2e (ran=%d)\n",
+                                    ggml_backend_dev_name(gpu_dev), ggml_type_name(t), get_rows_max_err, get_rows_ran_gpu ? 1 : 0);
+                    }
+                    if (get_rows_ran_gpu) {
+                        check(get_rows_max_err < 1e-5f, "GPU get_rows exact parity < 1e-5");
+                    }
                 }
 
                 // 4c. GPU KV Cache Quantize (cpy + set_rows) & Native Metal Flash Attention (decode n_q=1 & prefill n_q=32)
@@ -324,11 +358,12 @@ int main() {
 
                     // Verify GPU set_rows (F32 -> KV_NQ*) + cpy (KV_NQ* -> F32) matches CPU
                     float set_rows_max_err = 0.0f;
+                    bool  sr_ran_gpu       = false;
                     {
                         std::vector<int64_t> row_idx((size_t)n_kv);
                         for (int64_t i = 0; i < n_kv; ++i) row_idx[(size_t)i] = n_kv - 1 - i;
 
-                        auto run_sr = [&](ggml_backend_t bk) -> std::vector<float> {
+                        auto run_sr = [&](ggml_backend_t bk, bool * supported_out) -> std::vector<float> {
                             struct ggml_init_params p = { 8 * 1024 * 1024, nullptr, true };
                             ggml_context * ctx = ggml_init(p);
                             ggml_tensor * src  = ggml_new_tensor_3d(ctx, GGML_TYPE_F32, d_head, n_kv, n_hkv);
@@ -337,11 +372,17 @@ int main() {
                             ggml_tensor * sr   = ggml_set_rows(ctx, dst, src, idx);
                             ggml_tensor * f32  = ggml_new_tensor_3d(ctx, GGML_TYPE_F32, d_head, n_kv, n_hkv);
                             ggml_tensor * out  = ggml_cpy(ctx, sr, f32);
+                            ggml_cgraph * gf = ggml_new_graph(ctx);
+                            ggml_build_forward_expand(gf, out);
+                            if (supported_out != nullptr && !graph_supported_on(gpu_dev, gf)) {
+                                *supported_out = false;
+                                ggml_free(ctx);
+                                return {};
+                            }
+                            if (supported_out != nullptr) *supported_out = true;
                             ggml_backend_buffer_t buf = ggml_backend_alloc_ctx_tensors(ctx, bk);
                             ggml_backend_tensor_set(src, h_k.data(),     0, h_k.size() * sizeof(float));
                             ggml_backend_tensor_set(idx, row_idx.data(), 0, row_idx.size() * sizeof(int64_t));
-                            ggml_cgraph * gf = ggml_new_graph(ctx);
-                            ggml_build_forward_expand(gf, out);
                             check(ggml_backend_graph_compute(bk, gf) == GGML_STATUS_SUCCESS, "set_rows+cpy");
                             std::vector<float> res(h_k.size());
                             ggml_backend_tensor_get(out, res.data(), 0, res.size() * sizeof(float));
@@ -349,21 +390,26 @@ int main() {
                             ggml_free(ctx);
                             return res;
                         };
-                        auto y_cpu = run_sr(cpu);
-                        auto y_gpu = run_sr(gpu);
-                        for (size_t i = 0; i < y_cpu.size(); ++i) {
-                            set_rows_max_err = std::fmax(set_rows_max_err, std::fabs(y_cpu[i] - y_gpu[i]));
+                        bool sr_ok = false;
+                        auto y_gpu = run_sr(gpu, &sr_ok);
+                        if (sr_ok) {
+                            sr_ran_gpu = true;
+                            auto y_cpu = run_sr(cpu, nullptr);
+                            for (size_t i = 0; i < y_cpu.size(); ++i) {
+                                set_rows_max_err = std::fmax(set_rows_max_err, std::fabs(y_cpu[i] - y_gpu[i]));
+                            }
                         }
                     }
 
                     // Verify Metal Flash Attention (both decode n_q=1 and prefill n_q=32) vs CPU
                     float fa_worst_diff = 0.0f;
+                    bool  fa_ran_gpu    = false;
                     const int64_t nq_cases[2] = { 1, 32 };
                     for (int64_t n_q : nq_cases) {
                         std::vector<float> h_q((size_t)(d_head * n_q * n_h));
                         for (float & v : h_q) v = nd_m(rng_m);
 
-                        auto run_fa = [&](ggml_backend_t bk) -> std::vector<float> {
+                        auto run_fa = [&](ggml_backend_t bk, bool * supported_out) -> std::vector<float> {
                             struct ggml_init_params p = { 16 * 1024 * 1024, nullptr, true };
                             ggml_context * ctx = ggml_init(p);
                             ggml_tensor * Q   = ggml_new_tensor_3d(ctx, GGML_TYPE_F32, d_head, n_q,  n_h);
@@ -374,12 +420,18 @@ int main() {
                             ggml_tensor * Kc  = ggml_cpy(ctx, Kf, Kq);
                             ggml_tensor * Vc  = ggml_cpy(ctx, Vf, Vq);
                             ggml_tensor * out = ggml_flash_attn_ext(ctx, Q, Kc, Vc, nullptr, 1.0f / std::sqrt((float)d_head), 0.0f, 0.0f);
+                            ggml_cgraph * gf = ggml_new_graph(ctx);
+                            ggml_build_forward_expand(gf, out);
+                            if (supported_out != nullptr && !graph_supported_on(gpu_dev, gf)) {
+                                *supported_out = false;
+                                ggml_free(ctx);
+                                return {};
+                            }
+                            if (supported_out != nullptr) *supported_out = true;
                             ggml_backend_buffer_t buf = ggml_backend_alloc_ctx_tensors(ctx, bk);
                             ggml_backend_tensor_set(Q,  h_q.data(), 0, h_q.size() * sizeof(float));
                             ggml_backend_tensor_set(Kf, h_k.data(), 0, h_k.size() * sizeof(float));
                             ggml_backend_tensor_set(Vf, h_v.data(), 0, h_v.size() * sizeof(float));
-                            ggml_cgraph * gf = ggml_new_graph(ctx);
-                            ggml_build_forward_expand(gf, out);
                             check(ggml_backend_graph_compute(bk, gf) == GGML_STATUS_SUCCESS, "flash_attn_ext");
                             std::vector<float> res((size_t)(d_head * n_h * n_q));
                             ggml_backend_tensor_get(out, res.data(), 0, res.size() * sizeof(float));
@@ -387,17 +439,24 @@ int main() {
                             ggml_free(ctx);
                             return res;
                         };
-                        auto fa_cpu = run_fa(cpu);
-                        auto fa_gpu = run_fa(gpu);
+                        bool fa_ok = false;
+                        auto fa_gpu = run_fa(gpu, &fa_ok);
+                        if (!fa_ok) {
+                            continue;
+                        }
+                        fa_ran_gpu = true;
+                        auto fa_cpu = run_fa(cpu, nullptr);
                         for (size_t i = 0; i < fa_cpu.size(); ++i) {
                             fa_worst_diff = std::fmax(fa_worst_diff, std::fabs(fa_cpu[i] - fa_gpu[i]));
                         }
                     }
 
-                    std::printf("[PASS] Native GPU (%s) %-8s: set_rows+cpy_diff=%.2e | flash_attn_ext(n_q=1,32)_diff=%.2e\n",
-                                ggml_backend_dev_name(gpu_dev), ggml_type_name(kvt), set_rows_max_err, fa_worst_diff);
-                    check(set_rows_max_err < 1e-2f, "GPU set_rows+cpy matches CPU");
-                    check(fa_worst_diff    < 5e-3f, "GPU flash_attn_ext matches CPU");
+                    std::printf("[%s] Native GPU (%s) %-8s: set_rows+cpy_diff=%.2e (ran=%d) | flash_attn_ext(n_q=1,32)_diff=%.2e (ran=%d)\n",
+                                (sr_ran_gpu || fa_ran_gpu) ? "PASS" : "SKIP",
+                                ggml_backend_dev_name(gpu_dev), ggml_type_name(kvt),
+                                set_rows_max_err, sr_ran_gpu ? 1 : 0, fa_worst_diff, fa_ran_gpu ? 1 : 0);
+                    if (sr_ran_gpu) check(set_rows_max_err < 1e-2f, "GPU set_rows+cpy matches CPU");
+                    if (fa_ran_gpu) check(fa_worst_diff    < 5e-3f, "GPU flash_attn_ext matches CPU");
                 }
 
                 // 4d. Quick Metal GPU GEMV Throughput Benchmark (2048 x 4096): Stock Q4_K vs Q2_K vs Vedic VQ2_H vs VQ3_H
@@ -416,11 +475,15 @@ int main() {
                         ggml_tensor * W = ggml_new_tensor_2d(ctx, bt, K, N);
                         ggml_tensor * X = ggml_new_tensor_1d(ctx, GGML_TYPE_F32, K);
                         ggml_tensor * Y = ggml_mul_mat(ctx, W, X);
+                        ggml_cgraph * gf = ggml_new_graph(ctx);
+                        ggml_build_forward_expand(gf, Y);
+                        if (!graph_supported_on(gpu_dev, gf)) {
+                            ggml_free(ctx);
+                            return -1.0;
+                        }
                         ggml_backend_buffer_t buf = ggml_backend_alloc_ctx_tensors(ctx, gpu);
                         ggml_backend_tensor_set(W, Wq.data(), 0, Wq.size());
                         ggml_backend_tensor_set(X, Xb.data(), 0, Xb.size() * sizeof(float));
-                        ggml_cgraph * gf = ggml_new_graph(ctx);
-                        ggml_build_forward_expand(gf, Y);
                         for (int w = 0; w < 5; ++w) ggml_backend_graph_compute(gpu, gf);
                         const int iters = 50;
                         auto t0 = std::chrono::steady_clock::now();
@@ -451,22 +514,29 @@ int main() {
                     quantize_vq2_s(W_f.data(), W_s.data(), n_in, n_out, nullptr);
 
                     float worst_sp_diff = 0.0f;
+                    bool  sp_ran_gpu    = false;
                     for (int64_t n_tok : { (int64_t)1, (int64_t)5 }) {
                         std::vector<float> H_f((size_t)(n_in * n_tok));
                         for (float & v : H_f) v = nd_m(rng_m) * 4.0f;
                         const float tau = 0.35f; // ~40%+ columns skipped dynamically
 
-                        auto run_sp = [&](ggml_backend_t bk) -> std::vector<float> {
+                        auto run_sp = [&](ggml_backend_t bk, bool * supported_out) -> std::vector<float> {
                             struct ggml_init_params p = { 8 * 1024 * 1024, nullptr, true };
                             ggml_context * ctx = ggml_init(p);
                             ggml_tensor * W = ggml_new_tensor_2d(ctx, GGML_TYPE_VQ2_S, n_out, n_in);
                             ggml_tensor * H = ggml_new_tensor_2d(ctx, GGML_TYPE_F32,   n_in,  n_tok);
                             ggml_tensor * Y = ggml_vedic_mul_mat_sparse_col(ctx, W, H, tau);
+                            ggml_cgraph * gf = ggml_new_graph(ctx);
+                            ggml_build_forward_expand(gf, Y);
+                            if (supported_out != nullptr && !graph_supported_on(gpu_dev, gf)) {
+                                *supported_out = false;
+                                ggml_free(ctx);
+                                return {};
+                            }
+                            if (supported_out != nullptr) *supported_out = true;
                             ggml_backend_buffer_t buf = ggml_backend_alloc_ctx_tensors(ctx, bk);
                             ggml_backend_tensor_set(W, W_s.data(), 0, W_s.size() * sizeof(block_vq2_s_col));
                             ggml_backend_tensor_set(H, H_f.data(), 0, H_f.size() * sizeof(float));
-                            ggml_cgraph * gf = ggml_new_graph(ctx);
-                            ggml_build_forward_expand(gf, Y);
                             check(ggml_backend_graph_compute(bk, gf) == GGML_STATUS_SUCCESS, "compute ggml_vedic_sparse_axpy");
                             std::vector<float> out((size_t)(n_out * n_tok));
                             ggml_backend_tensor_get(Y, out.data(), 0, out.size() * sizeof(float));
@@ -475,15 +545,25 @@ int main() {
                             return out;
                         };
 
-                        auto y_cpu = run_sp(cpu);
-                        auto y_gpu = run_sp(gpu);
+                        bool sp_ok = false;
+                        auto y_gpu = run_sp(gpu, &sp_ok);
+                        if (!sp_ok) {
+                            continue;
+                        }
+                        sp_ran_gpu = true;
+                        auto y_cpu = run_sp(cpu, nullptr);
                         for (size_t i = 0; i < y_cpu.size(); ++i) {
                             worst_sp_diff = std::fmax(worst_sp_diff, std::fabs(y_cpu[i] - y_gpu[i]));
                         }
                     }
-                    std::printf("[PASS] Native GPU (%s) VQ2_S   : ggml_vedic_sparse_axpy(n_tok=1,5) max_diff=%.2e\n",
-                                ggml_backend_dev_name(gpu_dev), worst_sp_diff);
-                    check(worst_sp_diff < 1e-4f, "GPU == CPU ggml_vedic_sparse_axpy (< 1e-4)");
+                    if (sp_ran_gpu) {
+                        std::printf("[PASS] Native GPU (%s) VQ2_S   : ggml_vedic_sparse_axpy(n_tok=1,5) max_diff=%.2e\n",
+                                    ggml_backend_dev_name(gpu_dev), worst_sp_diff);
+                        check(worst_sp_diff < 1e-4f, "GPU == CPU ggml_vedic_sparse_axpy (< 1e-4)");
+                    } else {
+                        std::printf("[SKIP] Native GPU (%s) VQ2_S   : ggml_vedic_sparse_axpy unsupported by device capabilities\n",
+                                    ggml_backend_dev_name(gpu_dev));
+                    }
                 }
             }
             ggml_backend_free(gpu);

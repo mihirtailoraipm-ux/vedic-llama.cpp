@@ -85,10 +85,10 @@ jobs:
             BIN_DIR="build/bin/Release"
             EXE=".exe"
           fi
-          "${BIN_DIR}/llama-quantize${EXE}" --help | grep -E "vedic-rotate|vedic-rotate-postnorm|vedic-preset|vedic-sparse"
-          "${BIN_DIR}/llama-completion${EXE}" --help | grep -E "vedic-self-spec"
-          "${BIN_DIR}/llama-server${EXE}" --help | grep -E "vedic-self-spec"
-          "${BIN_DIR}/llama-perplexity${EXE}" --help | grep -E "abft|vedic-mac|vedic-rope|vedic-sfu"
+          ("${BIN_DIR}/llama-quantize${EXE}" --help 2>&1 || true) | grep -E "vedic-rotate|vedic-rotate-postnorm|vedic-preset|vedic-sparse"
+          ("${BIN_DIR}/llama-completion${EXE}" --help 2>&1 || true) | grep -E "vedic-self-spec"
+          ("${BIN_DIR}/llama-server${EXE}" --help 2>&1 || true) | grep -E "vedic-self-spec"
+          ("${BIN_DIR}/llama-perplexity${EXE}" --help 2>&1 || true) | grep -E "abft|vedic-mac|vedic-rope|vedic-sfu"
 
   vulkan-lavapipe-gate:
     name: Universal Vulkan GPU Gate (SPIR-V + Live Mesa Lavapipe)
