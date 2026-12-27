@@ -237,7 +237,12 @@ jobs:
         shell: bash
         run: |
           cmake -B build-rel -DCMAKE_BUILD_TYPE=Release ${{ matrix.cmake_args }}
-          cmake --build build-rel --config Release --parallel --target \
+          if [ "${{ matrix.install_vulkan }}" = "true" ]; then
+            PAR_ARGS="--parallel 2"
+          else
+            PAR_ARGS="--parallel"
+          fi
+          cmake --build build-rel --config Release ${PAR_ARGS} --target \
             llama-quantize llama-imatrix llama-vedic-calibrate llama-perplexity llama-bench llama-completion llama-server
 
       - name: Package Archive & SHA-256
