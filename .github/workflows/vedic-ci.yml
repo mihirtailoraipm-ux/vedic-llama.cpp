@@ -2,10 +2,10 @@ name: Vedic-llama.cpp Universal OS, Multi-GPU & RTL CI
 
 on:
   push:
-    branches: [ "vedic/main", "main" ]
+    branches: [ "vedic/main" ]
     tags: [ "vedic-v*" ]
   pull_request:
-    branches: [ "vedic/main", "main" ]
+    branches: [ "vedic/main" ]
   workflow_dispatch:
 
 concurrency:
@@ -137,7 +137,7 @@ jobs:
             -DGGML_VEDIC=ON -DGGML_CUDA=ON -DCMAKE_CUDA_COMPILER=/usr/bin/nvcc \
             -DCMAKE_CUDA_ARCHITECTURES="75;86" -DGGML_AVX2=ON -DGGML_FMA=ON -DGGML_NATIVE=OFF \
             -DLLAMA_BUILD_TESTS=ON -DLLAMA_BUILD_TOOLS=ON -DLLAMA_BUILD_SERVER=ON -DLLAMA_OPENSSL=OFF
-          cmake --build build-cuda --parallel --target \
+          cmake --build build-cuda --parallel 2 --target \
             ggml-cuda llama-quantize llama-completion llama-server test-vedic-ggml-op
 
   asan-ubsan-gate:
@@ -176,12 +176,17 @@ jobs:
 
       - name: Lint & Simulate SystemVerilog RTL (Verilator)
         run: |
-          verilator --lint-only -Wall \
+          for mod in vedic_nikhilam3_mac vedic_duplex_squarer vedic_triple_rope vedic_bijanka_checker; do
+            verilator --lint-only -Wall "tools/vedic-rtl-gen/${mod}.sv" --top-module "${mod}"
+          done
+          verilator --lint-only -Wall --timing \
             tools/vedic-rtl-gen/vedic_nikhilam3_mac.sv \
             tools/vedic-rtl-gen/vedic_duplex_squarer.sv \
             tools/vedic-rtl-gen/vedic_triple_rope.sv \
-            tools/vedic-rtl-gen/vedic_bijanka_checker.sv
-          verilator --binary --timing -Wall -Wno-WIDTHEXPAND \
+            tools/vedic-rtl-gen/vedic_bijanka_checker.sv \
+            tools/vedic-rtl-gen/tb_vedic_nikhilam3_mac.sv \
+            --top-module tb_vedic_nikhilam3_mac
+          verilator --binary --timing -Wall \
             tools/vedic-rtl-gen/vedic_nikhilam3_mac.sv \
             tools/vedic-rtl-gen/vedic_duplex_squarer.sv \
             tools/vedic-rtl-gen/vedic_triple_rope.sv \

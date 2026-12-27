@@ -32,6 +32,7 @@ static double snr_db(const std::vector<float> & orig, const std::vector<float> &
 }
 
 int main() {
+    ggml_cpu_init();
     std::printf("=== Stage 1A Test: vedic-quants (KV_NQ4_H & KV_NQ2_H) ===\n");
 
     // 1. Exact struct byte sizes & bpw

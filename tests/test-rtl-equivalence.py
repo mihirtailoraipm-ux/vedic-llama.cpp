@@ -337,7 +337,18 @@ def main() -> int:
 
     if verilator:
         with tempfile.TemporaryDirectory() as tmpd:
-            subprocess.run([verilator, "--lint-only", "-Wall", *sv_files], check=True)
+            for fn in expected_sv:
+                top_mod = Path(fn).stem
+                if top_mod.startswith("tb_"):
+                    subprocess.run(
+                        [verilator, "--lint-only", "-Wall", "--timing", "--top-module", top_mod, *sv_files],
+                        check=True,
+                    )
+                else:
+                    subprocess.run(
+                        [verilator, "--lint-only", "-Wall", "--top-module", top_mod, str(RTL_DIR / fn)],
+                        check=True,
+                    )
             subprocess.run(
                 [verilator, "--binary", "--timing", "-Wall", "--Mdir", tmpd,
                  "--top-module", "tb_vedic_nikhilam3_mac", *sv_files],

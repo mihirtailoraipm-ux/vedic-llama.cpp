@@ -1687,6 +1687,11 @@ void ggml_compute_forward_mul_mat(
                                      dst->type))
                     goto UseGgmlGemm1;
         ggml_compute_forward_mul_mat_scale(params, dst);
+#ifdef GGML_USE_VEDIC
+        if (vcfg->abft_mode != VEDIC_ABFT_OFF) {
+            ggml_compute_forward_mul_mat_vedic_abft(params, dst);
+        }
+#endif
         return;
     }
 UseGgmlGemm1:;
@@ -1768,6 +1773,11 @@ UseGgmlGemm1:;
                                      dst->type))
                     goto UseGgmlGemm2;
         ggml_compute_forward_mul_mat_scale(params, dst);
+#ifdef GGML_USE_VEDIC
+        if (vcfg->abft_mode != VEDIC_ABFT_OFF) {
+            ggml_compute_forward_mul_mat_vedic_abft(params, dst);
+        }
+#endif
         return;
     }
 UseGgmlGemm2:;

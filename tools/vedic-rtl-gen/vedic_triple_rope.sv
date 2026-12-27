@@ -36,15 +36,14 @@ module vedic_triple_rope (
     assign alpha_u14 = phase_u16[13:0];
 
     // 2. Nearest of 17 evenly-spaced anchors (step = 1024 in u14 = pi/32 rad)
-    //    idx = round(alpha_u14 / 1024) = (alpha_u14 + 512) >> 10, range [0..16]
-    logic [14:0] alpha_round;
-    logic [4:0]  idx;
-    assign alpha_round = {1'b0, alpha_u14} + 15'd512;
-    assign idx         = alpha_round[14:10];
+    //    idx = round(alpha_u14 / 1024) = alpha_u14[13:10] + alpha_u14[9], range [0..16]
+    logic [4:0] idx;
+    assign idx = {1'b0, alpha_u14[13:10]} + {4'd0, alpha_u14[9]};
 
     // Signed offset delta_u14 = alpha_u14 - (idx * 1024), range [-512..+511]
+    // Since delta is strictly in [-512..+511], bottom 11 bits hold exact two's complement difference.
     logic signed [10:0] delta_ticks;
-    assign delta_ticks = $signed({1'b0, alpha_u14}) - $signed({idx, 10'd0});
+    assign delta_ticks = $signed(alpha_u14[10:0]) - $signed({idx[0], 10'd0});
 
     // 17-entry unit-norm Pythagorean-triple anchor ROM (Q1.15, scale = 32767)
     logic signed [15:0] c0_q15, s0_q15;

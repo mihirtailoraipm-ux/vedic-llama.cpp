@@ -17,6 +17,7 @@
 
 `timescale 1ns/1ps
 
+/* verilator lint_off DECLFILENAME */
 module vedic_bijanka_reduce #(
     parameter int IN_W  = 32,
     parameter int MOD_K = 4   // Modulus M = 2^MOD_K - 1 (e.g. K=4 -> mod 15, K=8 -> mod 255)
@@ -50,6 +51,7 @@ module vedic_bijanka_reduce #(
         res_out = acc[MOD_K-1:0];
     end
 endmodule
+/* verilator lint_on DECLFILENAME */
 
 module vedic_bijanka_checker #(
     parameter int OP_W  = 16,

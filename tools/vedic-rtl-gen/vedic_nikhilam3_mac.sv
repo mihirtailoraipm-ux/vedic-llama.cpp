@@ -24,6 +24,7 @@
 
 `timescale 1ns/1ps
 
+/* verilator lint_off DECLFILENAME */
 module vedic_nikhilam3_bf16_mul (
     input  logic [15:0] a_bf16,
     input  logic [15:0] b_bf16,
@@ -171,6 +172,7 @@ module vedic_nikhilam3_bf16_mul (
         end
     end
 endmodule
+/* verilator lint_on DECLFILENAME */
 
 // =============================================================================
 // Pipelined Zero-Multiplier Nikhilam-3 MAC with Vinculum Carry-Save Accumulator
@@ -240,22 +242,26 @@ module vedic_nikhilam3_mac #(
     end
 
     // Align Q2.9 product to Q(ACC_WIDTH-FRAC_BITS).FRAC_BITS
+    localparam logic signed [10:0] FRAC_MINUS_9  = 11'(FRAC_BITS - 9);
+    localparam logic signed [10:0] ACC_WIDTH_S11 = 11'(ACC_WIDTH);
     logic [ACC_WIDTH-1:0] aligned_mag;
     logic signed [10:0]   net_shift;
+    logic [10:0]          abs_neg_shift;
 
     always_comb begin
         // value = r1_q9 * 2^(r1_exp_unb - 9); in FRAC_BITS scaling shift = r1_exp_unb + (FRAC_BITS - 9)
-        net_shift = $signed(r1_exp_unb) + $signed(FRAC_BITS - 9);
+        net_shift     = {r1_exp_unb[9], r1_exp_unb} + FRAC_MINUS_9;
+        abs_neg_shift = 11'(-net_shift);
         if (r1_is_zero) begin
             aligned_mag = '0;
-        end else if (net_shift >= 0) begin
-            if (net_shift < ACC_WIDTH)
-                aligned_mag = {{(ACC_WIDTH-12){1'b0}}, r1_q9} << net_shift;
+        end else if (net_shift >= 11'sd0) begin
+            if (net_shift < ACC_WIDTH_S11)
+                aligned_mag = {{(ACC_WIDTH-12){1'b0}}, r1_q9} << net_shift[5:0];
             else
                 aligned_mag = {1'b0, {(ACC_WIDTH-1){1'b1}}}; // saturate
         end else begin
-            if (-net_shift < 12)
-                aligned_mag = {{(ACC_WIDTH-12){1'b0}}, r1_q9} >> (-net_shift);
+            if (abs_neg_shift < 11'd12)
+                aligned_mag = {{(ACC_WIDTH-12){1'b0}}, r1_q9} >> abs_neg_shift[3:0];
             else
                 aligned_mag = '0;
         end
